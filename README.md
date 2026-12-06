@@ -12,19 +12,24 @@ Website tĩnh tiếng Việt, HTML/CSS/JavaScript thuần, không backend, khôn
 ## Chạy thử trên máy
 Trong thư mục chứa index.html, chạy `python3 -m http.server 8000` và mở http://localhost:8000. Không mở index.html bằng file:// vì fetch JSON có thể bị chặn.
 
+## Mô hình lưu trữ kết hợp GitHub + Google Drive
+- **GitHub**: lưu mã nguồn website, dữ liệu danh mục `data/documents.json`, bài viết Markdown (`articles/`) và các công cụ tính toán (`calculators/`).
+- **Google Drive**: lưu tài liệu dung lượng lớn gồm **PDF, Word, PowerPoint, Excel và Video**. Website tự động phân tích File ID để hỗ trợ **xem trước trực tiếp** (`/preview`) và **tải xuống** (`uc?export=download` hoặc link export của Google Docs/Slides/Sheets).
+- Mỗi tài liệu hiển thị rõ nhãn vị trí lưu trữ (`⛁ GitHub`, `☁ Google Drive`, `↗ Liên kết ngoài` hoặc `○ Chưa gắn nguồn`) và có bộ lọc theo vị trí lưu trữ ở cả trang chính lẫn giao diện quản trị.
+
 ## Quản trị tài liệu từ giao diện
-- Chọn **Quản trị tài liệu** (hoặc bật **Chế độ quản trị nhanh** để thao tác trực tiếp trên từng thẻ) để **thêm mới**, **chỉnh sửa metadata**, **thay thế tệp/liên kết** hoặc **xóa** tài liệu (có hỗ trợ khôi phục trước khi xuất).
-- Khi thêm hoặc thay thế bằng tệp từ máy, trình duyệt tự nhận diện định dạng, xem thử ngay và tải xuống tệp có tên duy nhất. Giữ nguyên tên; đưa tệp vào `documents/` hoặc `articles/` theo danh sách trong tab **Đồng bộ GitHub**.
-- Tab **Đồng bộ GitHub** tổng hợp các thay đổi, danh sách tệp mới cần tải lên (có nút tải lại) và danh sách tệp cũ không còn tham chiếu để xóa gọn trên repository.
-- Chọn **Xuất documents.json**, thay thế `data/documents.json` trong repository bằng tệp này cùng các tệp tài liệu mới rồi commit lên nhánh `main`. Hỗ trợ **Nhập JSON** để tiếp tục biên tập từ bản đã xuất và **Khôi phục dữ liệu gốc** để hủy bản nháp cục bộ.
-- Đây là trình quản trị bản nháp phía trình duyệt (lưu nháp tạm trong `localStorage` khớp phiên bản `data/documents.json` hiện tại), không phải upload trực tiếp lên máy chủ. Không lưu token GitHub trên website. Chỉ người có quyền repository mới công bố được.
+- Chọn **Quản trị tài liệu** (hoặc bật **Chế độ quản trị nhanh** để thao tác trực tiếp trên từng thẻ) để **thêm mới**, **chỉnh sửa metadata**, **thay thế tệp/liên kết**, **kiểm tra liên kết** hoặc **xóa** tài liệu (có hỗ trợ khôi phục trước khi công bố).
+- **Thêm / thay thế qua Google Drive**: dán link chia sẻ Google Drive / Docs / Slides / Sheets / Video và dùng nút **Kiểm tra** để xác minh cấu trúc File ID.
+- **Tải tệp lên GitHub qua xác thực an toàn**: trong tab **GitHub & Đồng bộ**, nhập **Fine-grained Personal Access Token** chỉ cấp quyền `Contents: Read and write` cho repository này, xác minh quyền rồi nhấn **Đẩy trực tiếp lên GitHub** để tự động tải tệp mới (`articles/`, `calculators/`, `documents/`) và cập nhật `data/documents.json`. Token **chỉ giữ tạm trong bộ nhớ phiên trình duyệt**, không bao giờ lưu vào mã nguồn hay `localStorage`, và tự xóa khi đóng/tải lại trang hoặc nhấn **Đăng xuất & xóa token**.
+- **Công bố thủ công (không cần token)**: tải tệp mới về máy từ danh sách kiểm tra và chọn **Xuất documents.json** để thay thế `data/documents.json` trên GitHub. Hỗ trợ **Nhập JSON** và **Khôi phục dữ liệu gốc**.
+- **Kiểm tra liên kết tài liệu**: nhấn **Kiểm tra liên kết** trong bảng quản trị để rà soát tệp nội bộ trên GitHub (HTTP status), cấu trúc File ID Google Drive và liên kết HTTPS.
 - Luôn tải lại danh mục mới nhất trước khi chỉnh sửa để tránh ghi đè cập nhật của người khác.
 
 ## Quản lý JSON
-`data/documents.json` gồm `repository` và mảng `documents`. Mỗi mục có id duy nhất, title, author, category, specialty (chuỗi tự chọn, để trống nếu chưa phân loại), year (số hoặc null), updated (YYYY-MM-DD), format (PDF/Word/PowerPoint/Excel/Markdown/Link), keywords (mảng chuỗi), summary, source, url (đường dẫn tương đối từ index.html hoặc HTTPS), demo (true/false). Category nhận lectures, trials, guidelines, protocols, calculators, other. Xóa sáu mục demo khi có tài liệu thật. Chuyên ngành và năm tự sinh bộ lọc từ dữ liệu; chưa có chuyên ngành/năm mẫu vì không giả định thông tin học thuật.
+`data/documents.json` gồm `repository` và mảng `documents`. Mỗi mục có id duy nhất, title, author, category, specialty (chuỗi tự chọn, để trống nếu chưa phân loại), year (số hoặc null), updated (YYYY-MM-DD), format (PDF/Word/PowerPoint/Excel/Video/Markdown/Link), keywords (mảng chuỗi), summary, source, url (đường dẫn tương đối từ index.html hoặc HTTPS), demo (true/false). Category nhận lectures, trials, guidelines, protocols, calculators, other. Xóa sáu mục demo khi có tài liệu thật. Chuyên ngành và năm tự sinh bộ lọc từ dữ liệu; chưa có chuyên ngành/năm mẫu vì không giả định thông tin học thuật.
 
 ## Google Drive và định dạng
-Dán liên kết chia sẻ dạng `https://drive.google.com/file/d/FILE_ID/view` vào url. Chỉ bật quyền chia sẻ phù hợp; người xem cần quyền truy cập. Website thử nhúng preview cho Drive; tải xuống do Drive kiểm soát. PDF nội bộ dùng trình đọc PDF của trình duyệt; nếu không hỗ trợ, mở tab mới hoặc tải về. Word/PPT/Excel nội bộ tải xuống, không chuyển đổi sang PDF. Markdown nội bộ hỗ trợ tiêu đề, đoạn, danh sách, chữ đậm/nghiêng, code và liên kết HTTP(S); HTML thô không được thực thi. Calculators là danh mục lưu trữ, chưa có công thức lâm sàng.
+Dán liên kết chia sẻ dạng `https://drive.google.com/file/d/FILE_ID/view` (hoặc Google Docs/Slides/Sheets) vào url. Chỉ bật quyền chia sẻ phù hợp; người xem cần quyền truy cập. Website tự nhúng preview cho Drive (hỗ trợ PDF, Word, PowerPoint, Excel và Video) và cung cấp nút tải xuống trực tiếp. PDF nội bộ dùng trình đọc PDF của trình duyệt; Video nội bộ dùng trình phát HTML5; Markdown nội bộ hỗ trợ tiêu đề, đoạn, danh sách, chữ đậm/nghiêng, code và liên kết HTTP(S) (HTML thô không được thực thi). Calculators lưu trữ tệp hoặc công cụ HTML trên GitHub.
 
 ## An toàn và giới hạn
 Chỉ đăng tài liệu có quyền phân phối, không chứa dữ liệu nhận dạng người bệnh, thông tin nội bộ hay khóa API. Repository công khai và website công khai không phải hệ thống lưu trữ hồ sơ bệnh án. Với tệp lớn dùng liên kết nguồn phù hợp thay vì đưa vào Git. Không có xác thực quản trị riêng, backend, đồng bộ tự động hay kiểm định nội dung y khoa. Các tài liệu thực tế cần được người quản trị kiểm tra nguồn và phiên bản.

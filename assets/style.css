@@ -15,6 +15,10 @@
   --ok-soft: #ecfdf3;
   --warn: #965800;
   --warn-soft: #fff1d5;
+  --gh: #344054;
+  --gh-soft: #eef2f6;
+  --gd: #0b6b53;
+  --gd-soft: #e6f7f1;
 }
 
 * {
@@ -45,6 +49,10 @@ body.dark {
   --ok-soft: #123326;
   --warn: #fec84b;
   --warn-soft: #3b2c10;
+  --gh: #d0d5dd;
+  --gh-soft: #263547;
+  --gd: #6ce9a6;
+  --gd-soft: #103329;
 }
 
 button, input, select, textarea {
@@ -311,7 +319,7 @@ footer {
 
 .filters {
   display: grid;
-  grid-template-columns: 2fr 1fr 1fr 0.8fr;
+  grid-template-columns: 2fr 1fr 1fr 1fr 0.8fr;
   gap: 12px;
   margin: 18px 0;
 }
@@ -401,6 +409,205 @@ textarea {
   color: var(--blue);
   background: var(--soft);
   border: 1px solid var(--blue);
+}
+
+.chip-github {
+  color: var(--gh);
+  background: var(--gh-soft);
+}
+
+.chip-gdrive {
+  color: var(--gd);
+  background: var(--gd-soft);
+}
+
+.chip-external {
+  color: var(--blue);
+  background: var(--soft);
+}
+
+.chip-none {
+  color: var(--muted);
+  background: transparent;
+  border: 1px dashed var(--line);
+}
+
+.badge-auth {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.storage-guide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+}
+
+.storage-section {
+  margin: 14px 0;
+  padding: 14px 16px;
+  border-radius: 11px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+
+.storage-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.radio-group-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.input-with-btn {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  margin-top: 5px;
+}
+
+.input-with-btn input {
+  margin-top: 0;
+  flex: 1;
+}
+
+.input-with-btn button {
+  flex: none;
+  padding: 8px 13px;
+  font-size: 13px;
+}
+
+.btn-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--blue);
+  background: var(--panel);
+}
+
+.btn-link:hover {
+  border-color: var(--blue);
+}
+
+.field-check {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.field-check.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.field-check.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.field-check.error {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: var(--danger-line);
+}
+
+.field-check[hidden] {
+  display: none;
+}
+
+.link-summary {
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+.link-summary[hidden] {
+  display: none;
+}
+
+.link-pill {
+  display: inline-block;
+  font-size: 11.5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  margin-top: 2px;
+  font-weight: 600;
+}
+
+.link-pill.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.link-pill.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.link-pill.error {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.link-pill.empty {
+  background: var(--panel);
+  color: var(--muted);
+  border: 1px dashed var(--line);
+}
+
+.viewer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.viewer-bar a {
+  text-decoration: none;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.viewer-bar a.primary {
+  color: white;
+}
+
+.viewer-video {
+  width: 100%;
+  max-height: 65vh;
+  border-radius: 10px;
+  background: #000;
 }
 
 .actions {
@@ -602,7 +809,7 @@ dialog::backdrop {
 
 .admin-filters {
   display: grid;
-  grid-template-columns: 2fr 1fr 1fr;
+  grid-template-columns: 2fr 1fr 1fr 1fr;
   gap: 10px;
   margin-bottom: 12px;
 }
@@ -863,6 +1070,10 @@ form > label {
   gap: 8px;
 }
 
+.sync-metrics-4 {
+  grid-template-columns: repeat(4, 1fr);
+}
+
 .sync-metric {
   padding: 10px 12px;
   border-radius: 8px;
@@ -976,6 +1187,15 @@ iframe {
   }
   .sync-grid {
     grid-template-columns: 1fr;
+  }
+  .admin-filters {
+    grid-template-columns: 1fr 1fr;
+  }
+  .radio-group-3 {
+    grid-template-columns: 1fr;
+  }
+  .sync-metrics-4 {
+    grid-template-columns: repeat(2, 1fr);
   }
 }
 
