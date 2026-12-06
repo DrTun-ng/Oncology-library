@@ -29,10 +29,10 @@
       "shareMode": "private"
     },
     {
-      "id": "f98ccc06-26dc-487e-9f13-c4cad121c31e",
-      "title": "Ung thư vòm",
+      "id": "6964b407-4c77-44ca-8be7-247927255e55",
+      "title": "Ung thư vòm bài soạn",
       "author": "Tự soạn",
-      "category": "other",
+      "category": "lectures",
       "specialty": "Head and neck",
       "year": 2026,
       "updated": "2026-12-06",
@@ -40,10 +40,11 @@
       "keywords": [],
       "summary": "",
       "source": "",
-      "url": "articles/f98ccc06-26d-context.md",
+      "url": "articles/6964b407-4c7-Giao_trinh_Hoc_tap_Xa_tri_NPC_Notion.md",
       "demo": false,
+      "contentPath": "articles/6964b407-4c7-Giao_trinh_Hoc_tap_Xa_tri_NPC_Notion.md",
       "storage": "github",
-      "fileName": "context.md",
+      "fileName": "Giao_trinh_Hoc_tap_Xa_tri_NPC_Notion.md",
       "mimeType": "text/markdown",
       "fileSize": 95840
     }
