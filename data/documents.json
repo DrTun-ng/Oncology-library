@@ -2,6 +2,29 @@
   "repository": "https://github.com/DrTun-ng/Oncology-library",
   "driveFolder": "https://drive.google.com/drive/folders/1PdTVl1ufcYcoF4-DLAXz8YQL1C9UJbcV?usp=drive_link",
   "driveRootFolderId": "1PdTVl1ufcYcoF4-DLAXz8YQL1C9UJbcV",
-  "googleClientId": "",
-  "documents": []
+  "googleClientId": "804221977420-drdtcl758t7kv6ndqp1c2f51klsapc9a.apps.googleusercontent.com",
+  "documents": [
+    {
+      "id": "173f4527-140e-4453-ae58-979aaf12818d",
+      "title": "Ung thư đầu cổ",
+      "author": "NCCN",
+      "category": "guidelines",
+      "specialty": "Head and neck",
+      "year": 2025,
+      "updated": "2026-12-06",
+      "format": "PDF",
+      "keywords": [],
+      "summary": "",
+      "source": "",
+      "url": "https://drive.google.com/file/d/1d0OtLbfA5huswHvn050WMlMm_EA0FmoM/view",
+      "demo": false,
+      "storage": "gdrive",
+      "driveFileId": "1d0OtLbfA5huswHvn050WMlMm_EA0FmoM",
+      "fileName": "head-and-neck.pdf",
+      "mimeType": "application/pdf",
+      "fileSize": 3276627,
+      "driveFolderPath": "Oncology-Library / 03. Clinical Guidelines / Head and neck",
+      "shareMode": "private"
+    }
+  ]
 }
