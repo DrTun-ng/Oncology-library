@@ -1,1 +1,355 @@
-<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Oncology-Library – Thư viện ung thư học</title><link rel="stylesheet" href="assets/style.css"><script defer src="assets/app.js"></script></head><body><aside id="sidebar"><a class="brand" href="#home"><span class="logo">✚</span><span>Oncology-Library<small>THƯ VIỆN UNG THƯ HỌC</small></span></a><p class="nav-label">THƯ VIỆN</p><nav id="nav"></nav><p class="nav-label">QUẢN LÝ</p><button id="admin" class="navbtn">＋ Thêm tài liệu</button><div class="sidefoot">Thư viện học thuật<br><small>GitHub Pages · Static library</small></div></aside><main><header><button id="menu" aria-label="Mở menu">☰</button><span class="crumb">Thư viện / <span id="crumb">Trang chủ</span></span><button id="theme" aria-label="Đổi chế độ sáng tối">◐ Giao diện</button></header><section class="hero"><div class="eyebrow">ONCOLOGY KNOWLEDGE HUB</div><h1 id="heading">Thư viện ung thư học</h1><p>Không gian lưu trữ, tra cứu và chia sẻ tài liệu chuyên môn.</p><span class="tag">Học thuật · Y học chứng cứ</span></section><section class="stats" id="stats"></section><section class="catalog"><div class="sectionhead"><div><h2 id="listtitle">Tài liệu mới cập nhật</h2><p id="count" role="status"></p></div><button id="reset">Xóa bộ lọc</button></div><div class="filters"><label class="search">Tìm kiếm<input id="search" type="search" placeholder="Tiêu đề, tác giả, từ khóa, chuyên ngành…"></label><label>Loại tài liệu<select id="type"></select></label><label>Chuyên ngành<select id="specialty"></select></label><label>Năm<select id="year"></select></label></div><div id="items" class="items"></div></section><footer>Oncology-Library · Tài liệu phục vụ học tập; không thay thế quyết định lâm sàng. Chỉ đăng tài liệu có quyền chia sẻ.</footer></main><dialog id="viewer"><div class="dialoghead"><h2 id="vtitle"></h2><button class="close" aria-label="Đóng">×</button></div><div id="vbody"></div></dialog><dialog id="editor"><div class="dialoghead"><h2>Thêm tài liệu</h2><button class="close" aria-label="Đóng">×</button></div><p>Chọn tệp để xem thử trên máy này. Để công bố cho mọi người, tải tệp và JSON xuất ra lên GitHub theo README. Không nhập dữ liệu người bệnh.</p><form id="editform"><div class="formgrid"><label>Tiêu đề*<input name="title" required></label><label>Tác giả<input name="author"></label><label>Danh mục<select name="category" id="editcat"></select></label><label>Chuyên ngành<input name="specialty" placeholder="Tùy chọn"></label><label>Năm xuất bản<input name="year" type="number" min="1800" max="2100"></label><label>Ngày cập nhật<input name="updated" type="date" required></label><label>Định dạng<select name="format"><option>PDF</option><option>Word</option><option>PowerPoint</option><option>Excel</option><option>Markdown</option><option>Link</option></select></label><label>Từ khóa (phân cách dấu phẩy)<input name="keywords"></label></div><label>Tóm tắt<textarea name="summary"></textarea></label><label>Nguồn tham khảo<textarea name="source"></textarea></label><label>Tệp (PDF, DOCX, PPTX, XLSX, MD… nếu có)<input name="file" type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.md"></label><label>Hoặc liên kết HTTPS (Google Drive, DOI…)<input name="url" type="url"></label><label><input name="demo" type="checkbox"> Dữ liệu minh họa</label><button type="submit" class="primary">Thêm vào bản xem thử</button></form><p id="editstatus" role="status"></p><button id="export" class="primary">Xuất documents.json</button> <button id="github">Mở repository trên GitHub</button></dialog></body></html>
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Oncology-Library – Thư viện ung thư học</title>
+  <link rel="stylesheet" href="assets/style.css">
+  <script defer src="assets/app.js"></script>
+</head>
+<body>
+  <aside id="sidebar">
+    <a class="brand" href="#home">
+      <span class="logo">✚</span>
+      <span>Oncology-Library<small>THƯ VIỆN UNG THƯ HỌC</small></span>
+    </a>
+    <p class="nav-label">THƯ VIỆN</p>
+    <nav id="nav"></nav>
+    <p class="nav-label">QUẢN LÝ</p>
+    <button id="admin" class="navbtn" type="button">⚙   Quản trị tài liệu</button>
+    <button id="adminMode" class="navbtn" type="button" aria-pressed="false">✎   Chế độ quản trị nhanh</button>
+    <div class="sidefoot">
+      Thư viện học thuật<br>
+      <small>GitHub Pages · Static library</small>
+    </div>
+  </aside>
+
+  <main>
+    <header>
+      <button id="menu" type="button" aria-label="Mở menu">☰</button>
+      <span class="crumb">Thư viện / <span id="crumb">Trang chủ</span></span>
+      <button id="theme" type="button" aria-label="Đổi chế độ sáng tối">◐ Giao diện</button>
+    </header>
+
+    <div id="draftBanner" class="draft-banner" hidden role="region" aria-label="Trạng thái quản trị">
+      <div class="draft-info">
+        <strong id="draftTitle">Chế độ quản trị đang bật</strong>
+        <span id="draftSummary"></span>
+      </div>
+      <div class="draft-actions">
+        <button id="bannerAdd" type="button" class="primary">＋ Thêm tài liệu</button>
+        <button id="bannerManage" type="button">Bảng quản trị</button>
+        <button id="bannerExport" type="button">Xuất JSON</button>
+        <button id="bannerDiscard" type="button" class="danger-ghost" hidden>Khôi phục gốc</button>
+        <button id="bannerExitMode" type="button" hidden>Tắt sửa nhanh</button>
+      </div>
+    </div>
+
+    <section class="hero">
+      <div class="eyebrow">ONCOLOGY KNOWLEDGE HUB</div>
+      <h1 id="heading">Thư viện ung thư học</h1>
+      <p>Không gian lưu trữ, tra cứu và chia sẻ tài liệu chuyên môn.</p>
+      <span class="tag">Học thuật · Y học chứng cứ</span>
+    </section>
+
+    <section class="stats" id="stats"></section>
+
+    <section class="catalog">
+      <div class="sectionhead">
+        <div>
+          <h2 id="listtitle">Tài liệu mới cập nhật</h2>
+          <p id="count" role="status"></p>
+        </div>
+        <button id="reset" type="button">Xóa bộ lọc</button>
+      </div>
+      <div class="filters">
+        <label class="search">
+          Tìm kiếm
+          <input id="search" type="search" placeholder="Tiêu đề, tác giả, từ khóa, chuyên ngành…">
+        </label>
+        <label>
+          Loại tài liệu
+          <select id="type"></select>
+        </label>
+        <label>
+          Chuyên ngành
+          <select id="specialty"></select>
+        </label>
+        <label>
+          Năm
+          <select id="year"></select>
+        </label>
+      </div>
+      <div id="items" class="items"></div>
+    </section>
+
+    <footer>Oncology-Library · Tài liệu phục vụ học tập; không thay thế quyết định lâm sàng. Chỉ đăng tài liệu có quyền chia sẻ.</footer>
+  </main>
+
+  <dialog id="viewer">
+    <div class="dialoghead">
+      <h2 id="vtitle"></h2>
+      <button class="close" type="button" aria-label="Đóng">×</button>
+    </div>
+    <div id="vbody"></div>
+  </dialog>
+
+  <dialog id="editor" class="admin-dialog">
+    <div class="dialoghead">
+      <div class="dialog-title-wrap">
+        <h2>Quản trị tài liệu</h2>
+        <span id="changeBadge" class="badge">Chưa có thay đổi</span>
+      </div>
+      <button class="close" type="button" aria-label="Đóng">×</button>
+    </div>
+
+    <div class="admin-toolbar">
+      <div class="admin-tabs" role="tablist" aria-label="Chức năng quản trị">
+        <button type="button" class="tabbtn active" role="tab" aria-selected="true" data-tab="list">Danh sách</button>
+        <button type="button" class="tabbtn" role="tab" aria-selected="false" data-tab="form" id="tabFormBtn">Thêm / Chỉnh sửa</button>
+        <button type="button" class="tabbtn" role="tab" aria-selected="false" data-tab="replace">Thay thế tệp</button>
+        <button type="button" class="tabbtn" role="tab" aria-selected="false" data-tab="sync">Đồng bộ GitHub</button>
+      </div>
+      <div class="admin-quick">
+        <button type="button" id="quickAdd" class="primary">＋ Thêm mới</button>
+        <button type="button" id="export">Xuất documents.json</button>
+        <button type="button" id="importBtn">Nhập JSON</button>
+        <input type="file" id="importFile" accept=".json,application/json" hidden>
+        <button type="button" id="github">Mở GitHub</button>
+      </div>
+    </div>
+
+    <p id="editstatus" class="status-msg" role="status" hidden></p>
+
+    <section class="tab-panel active" id="tab-list" data-panel="list">
+      <div class="admin-filters">
+        <label class="search">
+          Lọc nhanh trong quản trị
+          <input id="adminSearch" type="search" placeholder="Tìm theo tiêu đề, ID, tác giả, đường dẫn…">
+        </label>
+        <label>
+          Danh mục
+          <select id="adminCatFilter"></select>
+        </label>
+        <label>
+          Trạng thái
+          <select id="adminStatusFilter">
+            <option value="">Tất cả trạng thái</option>
+            <option value="modified">Đã thay đổi trong phiên</option>
+            <option value="demo">Dữ liệu minh họa</option>
+            <option value="real">Tài liệu chính thức</option>
+          </select>
+        </label>
+      </div>
+      <div class="admin-list-head">
+        <span id="adminCount" class="meta"></span>
+        <span class="meta">Thay đổi được lưu bản nháp cục bộ; chọn <strong>Xuất documents.json</strong> để cập nhật lên GitHub Pages.</span>
+      </div>
+      <div id="adminList" class="admin-list"></div>
+
+      <div id="deletedSection" class="deleted-box" hidden>
+        <div class="deleted-head">
+          <h3>Tài liệu đã xóa trong phiên này</h3>
+          <span class="meta">Có thể khôi phục trước khi xuất JSON</span>
+        </div>
+        <div id="deletedList" class="deleted-list"></div>
+      </div>
+    </section>
+
+    <section class="tab-panel" id="tab-form" data-panel="form" hidden>
+      <div class="mode-bar">
+        <div>
+          <strong id="formModeTitle">Thêm tài liệu mới</strong>
+          <div id="formModeSub" class="meta">Nhập thông tin tài liệu, chọn tệp hoặc liên kết HTTPS. Không nhập dữ liệu định danh người bệnh.</div>
+        </div>
+        <div class="mode-bar-actions">
+          <button type="button" id="switchToAddBtn" hidden>＋ Tạo tài liệu mới</button>
+          <button type="button" id="backToListBtn">← Danh sách</button>
+        </div>
+      </div>
+
+      <form id="editform">
+        <input type="hidden" name="id">
+        <div class="formgrid">
+          <label>Tiêu đề*<input name="title" required placeholder="Nhập tiêu đề tài liệu"></label>
+          <label>Tác giả<input name="author" placeholder="Tác giả / Tổ chức"></label>
+          <label>Danh mục<select name="category" id="editcat"></select></label>
+          <label>Chuyên ngành<input name="specialty" placeholder="VD: Ung thư phổi, Ung thư vú…"></label>
+          <label>Năm xuất bản<input name="year" type="number" min="1800" max="2100" placeholder="VD: 2026"></label>
+          <label>Ngày cập nhật*<input name="updated" type="date" required></label>
+          <label>Định dạng
+            <select name="format">
+              <option>PDF</option>
+              <option>Word</option>
+              <option>PowerPoint</option>
+              <option>Excel</option>
+              <option>Markdown</option>
+              <option>Link</option>
+            </select>
+          </label>
+          <label>Từ khóa (phân cách dấu phẩy)<input name="keywords" placeholder="VD: NCCN, phổi, miễn dịch"></label>
+        </div>
+        <label>Tóm tắt<textarea name="summary" placeholder="Mô tả ngắn gọn nội dung tài liệu"></textarea></label>
+        <label>Nguồn tham khảo<textarea name="source" placeholder="Tạp chí, hội nghị, tổ chức ban hành…"></textarea></label>
+
+        <div id="currentAttachment" class="current-box" hidden>
+          <div>
+            <strong>Tài liệu / liên kết hiện tại:</strong>
+            <div id="currentAttachmentText" class="meta"></div>
+          </div>
+          <div class="current-box-actions">
+            <button type="button" id="openReplaceFromEdit">↻ Thay thế tệp</button>
+            <label class="inline-check"><input type="checkbox" name="clearAttachment"> Gỡ tệp/liên kết</label>
+          </div>
+        </div>
+
+        <label>
+          Tệp đính kèm (PDF, DOCX, PPTX, XLSX, MD… nếu có)
+          <input name="file" type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.md">
+          <span id="fileHint" class="field-hint">Khi chọn tệp, định dạng sẽ tự nhận diện và trình duyệt sẽ tải bản có tên chuẩn để bạn đưa lên GitHub.</span>
+        </label>
+
+        <label>
+          Hoặc liên kết HTTPS / đường dẫn nội bộ (Google Drive, DOI, documents/…, articles/…)
+          <input name="url" type="text" placeholder="https://drive.google.com/file/d/... hoặc documents/ten-tep.pdf">
+        </label>
+
+        <label class="inline-check">
+          <input name="demo" type="checkbox"> Dữ liệu minh họa
+        </label>
+
+        <div class="form-actions">
+          <button type="submit" id="submitBtn" class="primary">Thêm tài liệu</button>
+          <button type="button" id="cancelEditBtn">Làm mới biểu mẫu</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="tab-panel" id="tab-replace" data-panel="replace" hidden>
+      <div class="mode-bar">
+        <div>
+          <strong>Thay thế tệp hoặc liên kết tài liệu</strong>
+          <div class="meta">Giữ nguyên ID và metadata hiện có, chỉ cập nhật phiên bản tệp mới hoặc liên kết nguồn mới.</div>
+        </div>
+        <div class="mode-bar-actions">
+          <button type="button" id="replaceBackBtn">← Danh sách</button>
+        </div>
+      </div>
+
+      <form id="replaceform">
+        <label>
+          Chọn tài liệu cần thay thế*
+          <select id="replaceTarget" name="id" required></select>
+        </label>
+
+        <div id="replaceCurrent" class="current-box">
+          <div>
+            <strong id="replaceDocTitle">Chưa chọn tài liệu</strong>
+            <div id="replaceDocMeta" class="meta"></div>
+          </div>
+        </div>
+
+        <div class="radio-group" role="radiogroup" aria-label="Phương thức thay thế">
+          <label class="radio-card">
+            <input type="radio" name="replaceMode" value="file" checked>
+            <span><strong>Tải tệp mới từ máy</strong><small>PDF, Word, PowerPoint, Excel, Markdown</small></span>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="replaceMode" value="url">
+            <span><strong>Thay bằng liên kết HTTPS mới</strong><small>Google Drive, DOI, PubMed, website nguồn</small></span>
+          </label>
+        </div>
+
+        <div id="replaceFileWrap">
+          <label>
+            Chọn tệp phiên bản mới*
+            <input name="file" id="replaceFileInput" type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.md">
+            <span id="replaceFilePreview" class="field-hint">Định dạng và đường dẫn đích sẽ được cập nhật tự động theo tệp đã chọn.</span>
+          </label>
+        </div>
+
+        <div id="replaceUrlWrap" hidden>
+          <div class="formgrid">
+            <label>
+              Liên kết HTTPS mới*
+              <input name="url" id="replaceUrlInput" type="url" placeholder="https://drive.google.com/file/d/...">
+            </label>
+            <label>
+              Định dạng tài liệu
+              <select name="format" id="replaceFormatInput">
+                <option>PDF</option>
+                <option>Word</option>
+                <option>PowerPoint</option>
+                <option>Excel</option>
+                <option>Markdown</option>
+                <option>Link</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <label>
+          Cập nhật nguồn tham khảo (tùy chọn)
+          <textarea name="source" id="replaceSourceInput" placeholder="Giữ nguyên hoặc ghi chú phiên bản mới…"></textarea>
+        </label>
+
+        <label class="inline-check">
+          <input type="checkbox" name="touchDate" checked> Tự động cập nhật "Ngày cập nhật" thành hôm nay
+        </label>
+
+        <div class="form-actions">
+          <button type="submit" class="primary">Xác nhận thay thế tài liệu</button>
+          <button type="button" id="replaceCancelBtn">Hủy</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="tab-panel" id="tab-sync" data-panel="sync" hidden>
+      <div class="sync-grid">
+        <div class="sync-card">
+          <h3>Tóm tắt thay đổi trong phiên</h3>
+          <div id="syncSummary" class="sync-metrics"></div>
+          <div class="sync-actions">
+            <button type="button" id="syncExportBtn" class="primary">Xuất documents.json</button>
+            <button type="button" id="syncGithubBtn">Mở repository trên GitHub</button>
+            <button type="button" id="discardDraftBtn" class="danger-ghost">Khôi phục dữ liệu gốc</button>
+          </div>
+        </div>
+
+        <div class="sync-card">
+          <h3>Hướng dẫn công bố lên GitHub Pages</h3>
+          <ol class="sync-steps">
+            <li>Đưa các tệp mới (nếu có) vào đúng thư mục <code>documents/</code> hoặc <code>articles/</code> trong repository.</li>
+            <li>Xóa các tệp cũ không còn được tham chiếu (nếu muốn dọn gọn repository).</li>
+            <li>Nhấn <strong>Xuất documents.json</strong> và thay thế tệp <code>data/documents.json</code> rồi commit lên nhánh <code>main</code>.</li>
+          </ol>
+          <p class="meta">Website hoạt động hoàn toàn tĩnh trên GitHub Pages, không lưu khóa/token GitHub trên trình duyệt.</p>
+        </div>
+      </div>
+
+      <div id="uploadChecklist" class="checklist-box" hidden>
+        <h3>Tệp mới cần tải lên GitHub</h3>
+        <div id="uploadChecklistItems" class="checklist-items"></div>
+      </div>
+
+      <div id="obsoleteChecklist" class="checklist-box" hidden>
+        <h3>Tệp cũ có thể xóa khỏi repository</h3>
+        <div id="obsoleteChecklistItems" class="checklist-items"></div>
+      </div>
+    </section>
+  </dialog>
+
+  <dialog id="confirmDialog" class="confirm-dialog">
+    <div class="dialoghead">
+      <h2 id="confirmTitle">Xác nhận</h2>
+      <button class="close" type="button" aria-label="Đóng">×</button>
+    </div>
+    <p id="confirmMessage"></p>
+    <p id="confirmNote" class="meta" hidden></p>
+    <div class="form-actions">
+      <button type="button" id="confirmOk" class="danger">Xác nhận</button>
+      <button type="button" id="confirmCancel">Hủy</button>
+    </div>
+  </dialog>
+</body>
+</html>

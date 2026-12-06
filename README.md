@@ -12,12 +12,13 @@ Website tĩnh tiếng Việt, HTML/CSS/JavaScript thuần, không backend, khôn
 ## Chạy thử trên máy
 Trong thư mục chứa index.html, chạy `python3 -m http.server 8000` và mở http://localhost:8000. Không mở index.html bằng file:// vì fetch JSON có thể bị chặn.
 
-## Thêm tài liệu từ giao diện
-- Chọn **Thêm tài liệu**, nhập metadata, chọn file hoặc liên kết HTTPS, chọn Thêm vào bản xem thử.
-- Nếu chọn file, trình duyệt yêu cầu tải xuống bản có tên duy nhất. Giữ nguyên tên; đưa file vào `documents/` hoặc `articles/` theo thông báo.
-- Chọn **Xuất documents.json**, thay thế `data/documents.json` trong repository bằng file này. Tải cả tệp tài liệu lên GitHub và commit. Kiểm tra bản công bố sau khi Pages triển khai.
-- Đây là trình soạn bản nháp trong bộ nhớ, không phải upload trực tiếp lên máy chủ. Tải lại trang làm mất bản nháp chưa xuất. Không lưu token GitHub trên website. Chỉ người có quyền repository mới công bố được; nút thêm tài liệu công khai không trao quyền ghi repository.
-- Luôn tải lại danh mục mới nhất trước khi chỉnh sửa để tránh ghi đè cập nhật của người khác. Để sửa/xóa, chỉnh JSON trực tiếp và xóa tệp không dùng nếu cần.
+## Quản trị tài liệu từ giao diện
+- Chọn **Quản trị tài liệu** (hoặc bật **Chế độ quản trị nhanh** để thao tác trực tiếp trên từng thẻ) để **thêm mới**, **chỉnh sửa metadata**, **thay thế tệp/liên kết** hoặc **xóa** tài liệu (có hỗ trợ khôi phục trước khi xuất).
+- Khi thêm hoặc thay thế bằng tệp từ máy, trình duyệt tự nhận diện định dạng, xem thử ngay và tải xuống tệp có tên duy nhất. Giữ nguyên tên; đưa tệp vào `documents/` hoặc `articles/` theo danh sách trong tab **Đồng bộ GitHub**.
+- Tab **Đồng bộ GitHub** tổng hợp các thay đổi, danh sách tệp mới cần tải lên (có nút tải lại) và danh sách tệp cũ không còn tham chiếu để xóa gọn trên repository.
+- Chọn **Xuất documents.json**, thay thế `data/documents.json` trong repository bằng tệp này cùng các tệp tài liệu mới rồi commit lên nhánh `main`. Hỗ trợ **Nhập JSON** để tiếp tục biên tập từ bản đã xuất và **Khôi phục dữ liệu gốc** để hủy bản nháp cục bộ.
+- Đây là trình quản trị bản nháp phía trình duyệt (lưu nháp tạm trong `localStorage` khớp phiên bản `data/documents.json` hiện tại), không phải upload trực tiếp lên máy chủ. Không lưu token GitHub trên website. Chỉ người có quyền repository mới công bố được.
+- Luôn tải lại danh mục mới nhất trước khi chỉnh sửa để tránh ghi đè cập nhật của người khác.
 
 ## Quản lý JSON
 `data/documents.json` gồm `repository` và mảng `documents`. Mỗi mục có id duy nhất, title, author, category, specialty (chuỗi tự chọn, để trống nếu chưa phân loại), year (số hoặc null), updated (YYYY-MM-DD), format (PDF/Word/PowerPoint/Excel/Markdown/Link), keywords (mảng chuỗi), summary, source, url (đường dẫn tương đối từ index.html hoặc HTTPS), demo (true/false). Category nhận lectures, trials, guidelines, protocols, calculators, other. Xóa sáu mục demo khi có tài liệu thật. Chuyên ngành và năm tự sinh bộ lọc từ dữ liệu; chưa có chuyên ngành/năm mẫu vì không giả định thông tin học thuật.
