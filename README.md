@@ -10,7 +10,7 @@ Website tĩnh tiếng Việt, HTML/CSS/JavaScript thuần, không backend, khôn
 5. Điền `repository` trong `data/documents.json` thành `https://github.com/USERNAME/Oncology-Library` để nút mở repository hoạt động.
 
 ## Chạy thử trên máy
-Trong thư mục chứa index.html, chạy `python3 -m http.server 8000` và mở http://localhost:8000. Không mở index.html bằng file:// vì fetch JSON có thể bị chặn.
+Trong thư mục chứa `index.html`, chạy `python3 server.py` (hoặc `python3 server.py 8000`) và mở `http://127.0.0.1:8000`. Khi chạy qua `server.py`, thao tác tải tệp từ máy, chỉnh sửa, thay thế và xóa tài liệu trong giao diện quản trị sẽ **lưu trực tiếp** vào `articles/`, `documents/`, `calculators/` và `data/documents.json` trên máy. (Vẫn có thể dùng `python3 -m http.server 8000` cho chế độ chỉ đọc; không mở `index.html` bằng `file://` vì trình duyệt chặn `fetch` JSON.)
 
 ## Mô hình lưu trữ kết hợp GitHub + Google Drive
 - **GitHub**: lưu mã nguồn website, dữ liệu danh mục `data/documents.json`, bài viết Markdown (`articles/`) và các công cụ tính toán (`calculators/`).

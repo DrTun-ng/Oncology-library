@@ -106,6 +106,7 @@
       <div class="dialog-title-wrap">
         <h2>Quản trị tài liệu</h2>
         <span id="changeBadge" class="badge">Chưa có thay đổi</span>
+        <span id="localModeBadge" class="badge badge-auth" hidden>✓ Chế độ lưu trực tiếp</span>
         <span id="authBadge" class="badge badge-auth" hidden>✓ GitHub đã xác thực</span>
       </div>
       <button class="close" type="button" aria-label="Đóng">×</button>
@@ -196,7 +197,7 @@
         </div>
       </div>
 
-      <form id="editform">
+      <form id="editform" novalidate>
         <input type="hidden" name="id">
         <div class="formgrid">
           <label>Tiêu đề*<input name="title" required placeholder="Nhập tiêu đề tài liệu"></label>
@@ -239,12 +240,12 @@
           </div>
           <div class="radio-group radio-group-3" role="radiogroup" aria-label="Chọn nơi lưu trữ">
             <label class="radio-card">
-              <input type="radio" name="storageMode" value="gdrive" checked>
-              <span><strong>☁ Google Drive</strong><small>PDF, Word, PPT, Excel, Video</small></span>
+              <input type="radio" name="storageMode" value="github" checked>
+              <span><strong>⛁ Tải tệp từ máy (GitHub)</strong><small>Tải trực tiếp tệp từ máy tính lên thư viện</small></span>
             </label>
             <label class="radio-card">
-              <input type="radio" name="storageMode" value="github">
-              <span><strong>⛁ GitHub</strong><small>Markdown, Calculators, JSON, tệp repo</small></span>
+              <input type="radio" name="storageMode" value="gdrive">
+              <span><strong>☁ Đường dẫn Google Drive</strong><small>Khuyên dùng cho PDF, Word, PPT, Excel, Video lớn</small></span>
             </label>
             <label class="radio-card">
               <input type="radio" name="storageMode" value="external">
@@ -252,27 +253,31 @@
             </label>
           </div>
 
-          <div id="formGdriveWrap">
+          <div id="formGdriveWrap" hidden>
             <label>
               Đường dẫn chia sẻ Google Drive (File / Docs / Slides / Sheets / Video)
               <div class="input-with-btn">
-                <input name="gdriveUrl" id="formGdriveUrl" type="url" placeholder="https://drive.google.com/file/d/FILE_ID/view?usp=sharing">
+                <input name="gdriveUrl" id="formGdriveUrl" type="text" placeholder="https://drive.google.com/file/d/FILE_ID/view?usp=sharing">
                 <button type="button" id="checkFormDriveBtn">Kiểm tra</button>
               </div>
               <span id="formDriveHint" class="field-hint">Hỗ trợ link chia sẻ Google Drive, Google Docs, Slides, Sheets. Tự động tạo liên kết xem trước và tải xuống.</span>
             </label>
           </div>
 
-          <div id="formGithubWrap" hidden>
+          <div id="formGithubWrap">
+            <div id="uploadTargetBox" class="upload-target-box">
+              <span id="uploadTargetText" class="meta"></span>
+              <button type="button" id="inlineConnectGithubBtn" hidden>🔑 Kết nối GitHub ngay</button>
+            </div>
             <label>
-              Tải tệp lên GitHub (Markdown .md, Calculator .html/.json, hoặc tài liệu nội bộ)
-              <input name="file" id="formGithubFile" type="file" accept=".md,.html,.htm,.json,.csv,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.mp4,.webm">
-              <span id="fileHint" class="field-hint">Bài viết .md lưu tại articles/, công cụ tính toán lưu tại calculators/, tệp khác lưu tại documents/. Nếu đã xác thực GitHub, bạn có thể đẩy trực tiếp lên repository.</span>
+              Chọn tệp từ máy tính (PDF, Word, PowerPoint, Excel, Markdown, Video, Calculator…)
+              <input name="file" id="formGithubFile" type="file" accept=".pdf,.doc,.docx,.rtf,.odt,.ppt,.pptx,.odp,.key,.xls,.xlsx,.ods,.csv,.md,.txt,.html,.htm,.json,.mp4,.webm,.mov,.m4v">
+              <span id="fileHint" class="field-hint">Bài viết .md lưu tại articles/, công cụ tính toán lưu tại calculators/, tệp khác lưu tại documents/.</span>
             </label>
             <label>
               Hoặc đường dẫn nội bộ sẵn có trong repository GitHub
               <div class="input-with-btn">
-                <input name="githubPath" id="formGithubPath" type="text" placeholder="VD: articles/ten-bai.md hoặc calculators/tool.html">
+                <input name="githubPath" id="formGithubPath" type="text" placeholder="VD: documents/ten-tep.pdf hoặc articles/ten-bai.md">
                 <button type="button" id="checkFormGithubBtn">Kiểm tra</button>
               </div>
             </label>
@@ -282,7 +287,7 @@
             <label>
               Liên kết HTTPS khác (để trống nếu chưa đính kèm tệp)
               <div class="input-with-btn">
-                <input name="externalUrl" id="formExternalUrl" type="url" placeholder="https://doi.org/... hoặc để trống">
+                <input name="externalUrl" id="formExternalUrl" type="text" placeholder="https://doi.org/... hoặc để trống">
                 <button type="button" id="checkFormExtBtn">Kiểm tra</button>
               </div>
             </label>
@@ -297,6 +302,7 @@
 
         <div class="form-actions">
           <button type="submit" id="submitBtn" class="primary">Thêm tài liệu</button>
+          <button type="button" id="submitPublishBtn" class="primary" hidden>↑ Lưu & tải thẳng lên GitHub</button>
           <button type="button" id="cancelEditBtn">Làm mới biểu mẫu</button>
         </div>
       </form>
@@ -313,7 +319,7 @@
         </div>
       </div>
 
-      <form id="replaceform">
+      <form id="replaceform" novalidate>
         <label>
           Chọn tài liệu cần thay thế*
           <select id="replaceTarget" name="id" required></select>
@@ -329,12 +335,12 @@
 
         <div class="radio-group radio-group-3" role="radiogroup" aria-label="Phương thức thay thế">
           <label class="radio-card">
-            <input type="radio" name="replaceMode" value="gdrive" checked>
-            <span><strong>☁ Đường dẫn Google Drive</strong><small>PDF, Word, PPT, Excel, Video</small></span>
+            <input type="radio" name="replaceMode" value="file" checked>
+            <span><strong>⛁ Tải tệp mới từ máy</strong><small>Lưu trực tiếp lên GitHub / thư mục dự án</small></span>
           </label>
           <label class="radio-card">
-            <input type="radio" name="replaceMode" value="file">
-            <span><strong>⛁ Tải tệp mới lên GitHub</strong><small>Markdown, Calculators, tệp repo</small></span>
+            <input type="radio" name="replaceMode" value="gdrive">
+            <span><strong>☁ Đường dẫn Google Drive</strong><small>PDF, Word, PPT, Excel, Video</small></span>
           </label>
           <label class="radio-card">
             <input type="radio" name="replaceMode" value="url">
@@ -342,12 +348,12 @@
           </label>
         </div>
 
-        <div id="replaceGdriveWrap">
+        <div id="replaceGdriveWrap" hidden>
           <div class="formgrid">
             <label>
               Liên kết Google Drive mới*
               <div class="input-with-btn">
-                <input name="gdriveUrl" id="replaceGdriveInput" type="url" placeholder="https://drive.google.com/file/d/FILE_ID/view">
+                <input name="gdriveUrl" id="replaceGdriveInput" type="text" placeholder="https://drive.google.com/file/d/FILE_ID/view">
                 <button type="button" id="checkReplaceDriveBtn">Kiểm tra</button>
               </div>
             </label>
@@ -366,10 +372,10 @@
           <p id="replaceLinkCheckMsg" class="field-check" hidden></p>
         </div>
 
-        <div id="replaceFileWrap" hidden>
+        <div id="replaceFileWrap">
           <label>
-            Chọn tệp phiên bản mới để lưu trên GitHub*
-            <input name="file" id="replaceFileInput" type="file" accept=".md,.html,.htm,.json,.csv,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.mp4,.webm">
+            Chọn tệp phiên bản mới từ máy*
+            <input name="file" id="replaceFileInput" type="file" accept=".pdf,.doc,.docx,.rtf,.odt,.ppt,.pptx,.odp,.key,.xls,.xlsx,.ods,.csv,.md,.txt,.html,.htm,.json,.mp4,.webm,.mov,.m4v">
             <span id="replaceFilePreview" class="field-hint">Định dạng và đường dẫn đích sẽ được cập nhật tự động theo tệp đã chọn.</span>
           </label>
         </div>
@@ -378,7 +384,7 @@
           <div class="formgrid">
             <label>
               Liên kết HTTPS mới*
-              <input name="url" id="replaceUrlInput" type="url" placeholder="https://...">
+              <input name="url" id="replaceUrlInput" type="text" placeholder="https://...">
             </label>
             <label>
               Định dạng tài liệu

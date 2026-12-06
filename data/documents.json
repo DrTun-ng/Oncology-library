@@ -108,6 +108,36 @@
       "source": "Không có – dữ liệu minh họa",
       "url": "",
       "demo": true
+    },
+    {
+      "id": "fdb0d2fd-0124-4fc5-b194-31a411f9cc27",
+      "title": "Kiểm thử tải tệp từ máy",
+      "author": "",
+      "category": "lectures",
+      "specialty": "Ung thư phổi",
+      "year": 2026,
+      "updated": "2026-12-06",
+      "format": "Markdown",
+      "keywords": [],
+      "summary": "",
+      "source": "",
+      "url": "articles/fdb0d2fd-012-bai-giang-thu-nghiem.md",
+      "demo": false
+    },
+    {
+      "id": "496afaec-0881-4937-aaa0-d1a6f7b6fcd9",
+      "title": "Video Google Drive Test",
+      "author": "",
+      "category": "lectures",
+      "specialty": "",
+      "year": null,
+      "updated": "2026-12-06",
+      "format": "Video",
+      "keywords": [],
+      "summary": "",
+      "source": "",
+      "url": "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing",
+      "demo": false
     }
   ]
 }

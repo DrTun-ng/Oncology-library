@@ -467,6 +467,24 @@ textarea {
   margin-bottom: 6px;
 }
 
+.upload-target-box {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+}
+
+.upload-target-box button {
+  padding: 6px 11px;
+  font-size: 12px;
+}
+
 .radio-group-3 {
   grid-template-columns: repeat(3, 1fr);
 }
