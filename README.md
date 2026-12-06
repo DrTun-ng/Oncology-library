@@ -1,38 +1,78 @@
 # Oncology-Library – Thư viện ung thư học
 
-Website tĩnh tiếng Việt, HTML/CSS/JavaScript thuần, không backend, không CDN. Dữ liệu mẫu không chứa nội dung y khoa.
+Website tĩnh tiếng Việt (HTML/CSS/JavaScript thuần, tương thích GitHub Pages, hỗ trợ Light/Dark Mode và responsive) với kiến trúc lưu trữ kết hợp **GitHub Pages + Google Drive API v3 (OAuth 2.0)**.
 
-## Triển khai miễn phí
-1. Đăng nhập https://github.com và tạo repository **Oncology-Library**, chọn Public (không đưa dữ liệu mật vào repository).
-2. Giải nén ZIP. Tại repository chọn Add file → Upload files, đưa **nội dung bên trong** thư mục Oncology-Library lên thư mục gốc (index.html phải ở gốc), rồi Commit changes. Có thể dùng Git trên máy thay cho trình tải lên.
-3. Settings → Pages → Build and deployment → Deploy from a branch → main → / (root) → Save.
-4. Mở địa chỉ do GitHub Pages hiển thị, thường là `https://USERNAME.github.io/Oncology-Library/` (thay USERNAME bằng tên thật).
-5. Điền `repository` trong `data/documents.json` thành `https://github.com/USERNAME/Oncology-Library` để nút mở repository hoạt động.
+---
 
-## Chạy thử trên máy
-Trong thư mục chứa `index.html`, chạy `python3 server.py` (hoặc `python3 server.py 8000`) và mở `http://127.0.0.1:8000`. Khi chạy qua `server.py`, thao tác tải tệp từ máy, chỉnh sửa, thay thế và xóa tài liệu trong giao diện quản trị sẽ **lưu trực tiếp** vào `articles/`, `documents/`, `calculators/` và `data/documents.json` trên máy. (Vẫn có thể dùng `python3 -m http.server 8000` cho chế độ chỉ đọc; không mở `index.html` bằng `file://` vì trình duyệt chặn `fetch` JSON.)
+## 1. Kiến trúc lưu trữ
 
-## Mô hình lưu trữ kết hợp GitHub + Google Drive
-- **GitHub**: lưu mã nguồn website, dữ liệu danh mục `data/documents.json`, bài viết Markdown (`articles/`) và các công cụ tính toán (`calculators/`).
-- **Google Drive**: lưu tài liệu dung lượng lớn gồm **PDF, Word, PowerPoint, Excel và Video**. Website tự động phân tích File ID để hỗ trợ **xem trước trực tiếp** (`/preview`) và **tải xuống** (`uc?export=download` hoặc link export của Google Docs/Slides/Sheets).
-- Mỗi tài liệu hiển thị rõ nhãn vị trí lưu trữ (`⛁ GitHub`, `☁ Google Drive`, `↗ Liên kết ngoài` hoặc `○ Chưa gắn nguồn`) và có bộ lọc theo vị trí lưu trữ ở cả trang chính lẫn giao diện quản trị.
+- **GitHub Pages (`DrTun-ng/Oncology-library`)**: chỉ lưu mã nguồn website, metadata `data/documents.json`, bài viết toàn văn Markdown (`articles/`) và các công cụ tính toán lâm sàng (`calculators.html`, `calculators/`). **Không đẩy bản sao file nhị phân dung lượng lớn lên GitHub.**
+- **Google Drive**: nơi lưu trữ chính cho **PDF, Word, PowerPoint, Excel và Video**. Tự động tổ chức thư mục con theo danh mục (`01. Lectures`, `02. Landmark Trials`, `03. Clinical Guidelines`, `04. Clinical Protocols`, `05. Calculators`, `06. Others`, `99. Backup`) và chuyên ngành.
+- **IndexedDB (`OncologyLibraryDraftDB`)**: tự động lưu bản nháp và tệp tạm nếu quá trình đồng bộ GitHub gặp lỗi hoặc chưa kết nối, khắc phục hoàn toàn lỗi mất dữ liệu khi tải lại trang.
 
-## Quản trị tài liệu từ giao diện
-- Chọn **Quản trị tài liệu** (hoặc bật **Chế độ quản trị nhanh** để thao tác trực tiếp trên từng thẻ) để **thêm mới**, **chỉnh sửa metadata**, **thay thế tệp/liên kết**, **kiểm tra liên kết** hoặc **xóa** tài liệu (có hỗ trợ khôi phục trước khi công bố).
-- **Thêm / thay thế qua Google Drive**: dán link chia sẻ Google Drive / Docs / Slides / Sheets / Video và dùng nút **Kiểm tra** để xác minh cấu trúc File ID.
-- **Tải tệp lên GitHub qua xác thực an toàn**: trong tab **GitHub & Đồng bộ**, nhập **Fine-grained Personal Access Token** chỉ cấp quyền `Contents: Read and write` cho repository này, xác minh quyền rồi nhấn **Đẩy trực tiếp lên GitHub** để tự động tải tệp mới (`articles/`, `calculators/`, `documents/`) và cập nhật `data/documents.json`. Token **chỉ giữ tạm trong bộ nhớ phiên trình duyệt**, không bao giờ lưu vào mã nguồn hay `localStorage`, và tự xóa khi đóng/tải lại trang hoặc nhấn **Đăng xuất & xóa token**.
-- **Công bố thủ công (không cần token)**: tải tệp mới về máy từ danh sách kiểm tra và chọn **Xuất documents.json** để thay thế `data/documents.json` trên GitHub. Hỗ trợ **Nhập JSON** và **Khôi phục dữ liệu gốc**.
-- **Kiểm tra liên kết tài liệu**: nhấn **Kiểm tra liên kết** trong bảng quản trị để rà soát tệp nội bộ trên GitHub (HTTP status), cấu trúc File ID Google Drive và liên kết HTTPS.
-- Luôn tải lại danh mục mới nhất trước khi chỉnh sửa để tránh ghi đè cập nhật của người khác.
+---
 
-## Quản lý JSON
-`data/documents.json` gồm `repository` và mảng `documents`. Mỗi mục có id duy nhất, title, author, category, specialty (chuỗi tự chọn, để trống nếu chưa phân loại), year (số hoặc null), updated (YYYY-MM-DD), format (PDF/Word/PowerPoint/Excel/Video/Markdown/Link), keywords (mảng chuỗi), summary, source, url (đường dẫn tương đối từ index.html hoặc HTTPS), demo (true/false). Category nhận lectures, trials, guidelines, protocols, calculators, other. Xóa sáu mục demo khi có tài liệu thật. Chuyên ngành và năm tự sinh bộ lọc từ dữ liệu; chưa có chuyên ngành/năm mẫu vì không giả định thông tin học thuật.
+## 2. Tích hợp Google Drive & Đồng bộ GitHub
 
-## Google Drive và định dạng
-Dán liên kết chia sẻ dạng `https://drive.google.com/file/d/FILE_ID/view` (hoặc Google Docs/Slides/Sheets) vào url. Chỉ bật quyền chia sẻ phù hợp; người xem cần quyền truy cập. Website tự nhúng preview cho Drive (hỗ trợ PDF, Word, PowerPoint, Excel và Video) và cung cấp nút tải xuống trực tiếp. PDF nội bộ dùng trình đọc PDF của trình duyệt; Video nội bộ dùng trình phát HTML5; Markdown nội bộ hỗ trợ tiêu đề, đoạn, danh sách, chữ đậm/nghiêng, code và liên kết HTTP(S) (HTML thô không được thực thi). Calculators lưu trữ tệp hoặc công cụ HTML trên GitHub.
+Xem hướng dẫn chi tiết từng bước tại **[docs/GOOGLE_DRIVE_SETUP.md](docs/GOOGLE_DRIVE_SETUP.md)**.
 
-## An toàn và giới hạn
-Chỉ đăng tài liệu có quyền phân phối, không chứa dữ liệu nhận dạng người bệnh, thông tin nội bộ hay khóa API. Repository công khai và website công khai không phải hệ thống lưu trữ hồ sơ bệnh án. Với tệp lớn dùng liên kết nguồn phù hợp thay vì đưa vào Git. Không có xác thực quản trị riêng, backend, đồng bộ tự động hay kiểm định nội dung y khoa. Các tài liệu thực tế cần được người quản trị kiểm tra nguồn và phiên bản.
+### Tính năng quản trị chính
+- **Kết nối / ngắt kết nối Google Drive (OAuth 2.0)**: dùng Google Identity Services (GIS) với OAuth Client ID công khai. Access token chỉ giữ trong RAM phiên trình duyệt (không lưu trong `localStorage`), thu hồi ngay khi ngắt kết nối.
+- **Upload trực tiếp lên Google Drive**: hỗ trợ kéo thả (drag & drop), **Resumable Upload** theo từng chunk 2 MB cho tệp dung lượng lớn, thanh tiến trình thời gian thực, báo lỗi rõ ràng và nút **Thử lại**.
+- **Metadata đầy đủ trong `data/documents.json`**: tự động lưu `driveFileId`, `fileName`, `mimeType`, `fileSize`, `driveFolderPath`, `shareMode`, `storage` và `url`.
+- **Quản lý tài liệu toàn diện**:
+  - Thêm mới, chỉnh sửa, thay thế phiên bản mới (tải trực tiếp lên Drive, đổi link Drive hoặc cập nhật Markdown trên GitHub).
+  - Mặc định lưu trữ trên **Google Drive**, cho phép chọn **GitHub** (Markdown/công cụ nhỏ) hoặc **Liên kết có sẵn**.
+  - Đọc PDF/Google Drive/Markdown trực tiếp ngay trên trang (`#readerView`, không mở popup mới) kèm nút mở/tải theo quyền Google Drive.
+  - Xác nhận trước khi xóa và phân biệt rõ **chỉ xóa khỏi danh mục** (mặc định) với tùy chọn **đồng thời đưa file gốc trên Google Drive vào Thùng rác**.
+- **Đồng bộ `data/documents.json` an toàn lên GitHub**:
+  - Xác thực bằng GitHub **Fine-grained PAT** (chỉ cấp `Contents: Read and write` cho repo này, giữ tạm trong RAM phiên).
+  - Kiểm tra xung đột `sha` trước khi ghi `data/documents.json`.
+  - Chỉ báo công bố thành công khi **cả file và metadata đều đã lưu đúng nơi**; tài liệu bền vững sau khi tải lại trang hoặc truy cập từ thiết bị khác.
+  - Hỗ trợ **Xuất JSON dự phòng** và **Nhập JSON**.
+- **Công cụ Di chuyển dữ liệu (tab `Di chuyển dữ liệu`)**:
+  - Kiểm kê các tệp nhị phân hiện có trong `documents/` trên GitHub.
+  - Chuyển từng tệp sang Google Drive, tự động xác minh File ID và cập nhật `data/documents.json`.
+  - Không xóa bản gốc trên GitHub khi chưa xác minh thành công; nút xóa bản gốc chỉ tạo commit xóa bình thường và **không viết lại lịch sử Git**.
 
-## Kiểm tra
-`node --check assets/app.js` kiểm tra cú pháp; `python3 tests/check.py` kiểm tra cấu trúc dữ liệu và đường dẫn nội bộ. Kiểm tra trình duyệt: tìm kiếm, bộ lọc, danh mục, theme, xem PDF/Markdown, tải tệp, thêm bản nháp/xuất JSON, responsive. Quyền truy cập Google Drive phụ thuộc từng tài liệu thật.
+---
+
+## 3. Chạy thử trên máy
+
+Trong thư mục dự án, chạy:
+
+```bash
+python3 server.py 8000
+```
+
+Sau đó mở `http://127.0.0.1:8000/`.
+- Khi chạy qua `server.py`, thao tác lưu metadata, tạo trang đọc nguyên văn từ `.docx`/`.md` và kiểm kê `documents/` hoạt động trực tiếp trên máy cục bộ.
+- Không mở `index.html` trực tiếp qua `file://` vì trình duyệt chặn `fetch` JSON và Google OAuth.
+
+---
+
+## 4. Triển khai trên GitHub Pages
+
+1. Push mã nguồn lên nhánh `main` của repository `DrTun-ng/Oncology-library`.
+2. Vào **Settings → Pages → Build and deployment → Deploy from a branch → `main` → `/ (root)` → Save**.
+3. Thêm origin `https://drtun-ng.github.io` vào **Authorized JavaScript origins** của Google OAuth 2.0 Client ID (xem `docs/GOOGLE_DRIVE_SETUP.md`).
+
+---
+
+## 5. Bảo mật & Giới hạn
+
+- **Không nhúng bí mật vào mã nguồn**: không có mật khẩu, GitHub token, Google Client Secret hay Service Account key trong repository.
+- **Không lưu access token trong `localStorage`**: mọi token chỉ tồn tại trong bộ nhớ RAM của phiên trình duyệt hiện tại.
+- **Quyền tối thiểu & chia sẻ có kiểm soát**: mặc định dùng scope `drive.file`, không tự động công khai toàn bộ Google Drive; chỉ chia sẻ từng file riêng lẻ theo lựa chọn của quản trị viên (`private` mặc định hoặc `anyone_reader`).
+- **Dữ liệu y khoa**: không tải lên thông tin định danh người bệnh (PHI/PII) và chỉ sử dụng tài liệu có quyền phân phối hợp lệ.
+
+---
+
+## 6. Kiểm tra tự động
+
+```bash
+node --check assets/storage-db.js
+node --check assets/drive.js
+node --check assets/app.js
+python3 tests/check.py
+```

@@ -26,17 +26,29 @@ required_files = [
     'index.html',
     'calculators.html',
     'assets/app.js',
+    'assets/drive.js',
+    'assets/storage-db.js',
     'assets/calculators.js',
     'assets/style.css',
     'assets/calculators.css',
     'data/documents.json',
+    'docs/GOOGLE_DRIVE_SETUP.md',
 ]
-token_pattern = re.compile(r'\b(ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|ghs_[A-Za-z0-9]{20,})\b')
+secret_pattern = re.compile(
+    r'(\bghp_[A-Za-z0-9]{20,}\b|\bgho_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b|\bghs_[A-Za-z0-9]{20,}\b|\bGOCSPX-[A-Za-z0-9_-]{12,}\b|BEGIN\s+(?:RSA\s+)?PRIVATE\s+KEY)'
+)
 
 for rel in required_files:
     p = root / rel
     assert p.is_file(), f"Missing required file: {rel}"
     content = p.read_text(encoding='utf-8')
-    assert not token_pattern.search(content), f"Potential hardcoded GitHub token found in {rel}"
+    assert not secret_pattern.search(content), f"Potential hardcoded secret found in {rel}"
 
-print('PASS: JSON, unique IDs, categories, formats, local links, and no hardcoded tokens')
+# Security invariant: access token must never be stored in localStorage
+for js_rel in ['assets/drive.js', 'assets/app.js', 'assets/storage-db.js']:
+    js_text = (root / js_rel).read_text(encoding='utf-8')
+    assert not re.search(r'localStorage\.setItem\([^)]*(token|access_token|accessToken|ghAuth)', js_text, re.I), (
+        f"Forbidden token storage in localStorage detected in {js_rel}"
+    )
+
+print('PASS: JSON, unique IDs, categories, formats, local links, Drive modules, and security invariants')

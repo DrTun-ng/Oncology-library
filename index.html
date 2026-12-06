@@ -6,6 +6,8 @@
   <title>Oncology-Library – Thư viện ung thư học</title>
   <link rel="icon" type="image/jpeg" href="assets/logo.jpg">
   <link rel="stylesheet" href="assets/style.css">
+  <script defer src="assets/storage-db.js"></script>
+  <script defer src="assets/drive.js"></script>
   <script defer src="assets/app.js"></script>
 </head>
 <body>
@@ -138,8 +140,9 @@
       <div class="dialog-title-wrap">
         <h2>Quản trị tài liệu</h2>
         <span id="changeBadge" class="badge">Chưa có thay đổi</span>
-        <span id="localModeBadge" class="badge badge-auth" hidden>✓ Chế độ lưu trực tiếp</span>
-        <span id="authBadge" class="badge badge-auth" hidden>✓ GitHub đã xác thực</span>
+        <span id="driveAuthBadge" class="badge badge-auth" hidden>✓ Google Drive</span>
+        <span id="authBadge" class="badge badge-auth" hidden>✓ GitHub</span>
+        <span id="localModeBadge" class="badge badge-auth" hidden>✓ Lưu cục bộ</span>
       </div>
       <button class="close" type="button" aria-label="Đóng">×</button>
     </div>
@@ -149,7 +152,8 @@
         <button type="button" class="tabbtn active" role="tab" aria-selected="true" data-tab="list">Danh sách</button>
         <button type="button" class="tabbtn" role="tab" aria-selected="false" data-tab="form" id="tabFormBtn">Thêm / Chỉnh sửa</button>
         <button type="button" class="tabbtn" role="tab" aria-selected="false" data-tab="replace">Thay thế tệp</button>
-        <button type="button" class="tabbtn" role="tab" aria-selected="false" data-tab="sync">GitHub & Đồng bộ</button>
+        <button type="button" class="tabbtn" role="tab" aria-selected="false" data-tab="sync">Drive &amp; GitHub</button>
+        <button type="button" class="tabbtn" role="tab" aria-selected="false" data-tab="migrate">Di chuyển dữ liệu</button>
       </div>
       <div class="admin-quick">
         <button type="button" id="quickAdd" class="primary">＋ Thêm mới</button>
@@ -165,16 +169,16 @@
 
     <section class="tab-panel active" id="tab-list" data-panel="list">
       <div class="storage-guide">
-        <span><strong>Kho lưu trữ:</strong></span>
-        <span class="chip chip-gdrive">☁ Google Drive (thay thế documents/ trên GitHub): PDF, Word, PPT, Excel, Video</span>
-        <span class="chip chip-github">⛁ GitHub (articles/): Trang đọc toàn văn (.md), JSON, Calculators</span>
+        <span><strong>Mô hình lưu trữ:</strong></span>
+        <span class="chip chip-gdrive">☁ Google Drive: PDF, Word, PPT, Excel, Video</span>
+        <span class="chip chip-github">⛁ GitHub: Mã nguồn, JSON, Markdown (.md), Calculators</span>
         <a id="adminDriveLink" class="btn-link" href="https://drive.google.com/drive/folders/1PdTVl1ufcYcoF4-DLAXz8YQL1C9UJbcV?usp=drive_link" target="_blank" rel="noopener noreferrer">☁ Mở kho Google Drive ↗</a>
       </div>
 
       <div class="admin-filters">
         <label class="search">
           Lọc nhanh trong quản trị
-          <input id="adminSearch" type="search" placeholder="Tìm theo tiêu đề, ID, tác giả, đường dẫn…">
+          <input id="adminSearch" type="search" placeholder="Tìm theo tiêu đề, ID, tác giả, Drive ID…">
         </label>
         <label>
           Danh mục
@@ -184,8 +188,8 @@
           Vị trí lưu trữ
           <select id="adminStorageFilter">
             <option value="">Tất cả vị trí</option>
-            <option value="github">GitHub</option>
             <option value="gdrive">Google Drive</option>
+            <option value="github">GitHub</option>
             <option value="external">Liên kết ngoài</option>
             <option value="none">Chưa gắn nguồn</option>
           </select>
@@ -205,14 +209,14 @@
 
       <div class="admin-list-head">
         <span id="adminCount" class="meta"></span>
-        <span class="meta">Có thể đẩy trực tiếp lên GitHub tại tab <strong>GitHub & Đồng bộ</strong> hoặc chọn <strong>Xuất JSON</strong> để cập nhật thủ công.</span>
+        <span class="meta">Bản nháp chưa đồng bộ được lưu an toàn bằng <strong>IndexedDB</strong> (không mất khi tải lại trang).</span>
       </div>
       <div id="adminList" class="admin-list"></div>
 
       <div id="deletedSection" class="deleted-box" hidden>
         <div class="deleted-head">
           <h3>Tài liệu đã xóa trong phiên này</h3>
-          <span class="meta">Có thể khôi phục trước khi đồng bộ / xuất JSON</span>
+          <span class="meta">Có thể khôi phục danh mục trước khi đồng bộ lên GitHub</span>
         </div>
         <div id="deletedList" class="deleted-list"></div>
       </div>
@@ -222,7 +226,7 @@
       <div class="mode-bar">
         <div>
           <strong id="formModeTitle">Thêm tài liệu mới</strong>
-          <div id="formModeSub" class="meta">Chọn vị trí lưu trữ phù hợp (Google Drive hoặc GitHub). Không nhập dữ liệu định danh người bệnh.</div>
+          <div id="formModeSub" class="meta">Tải file trực tiếp lên Google Drive (Resumable Upload), lưu Markdown lên GitHub, hoặc dán liên kết có sẵn. Không nhập dữ liệu định danh người bệnh.</div>
         </div>
         <div class="mode-bar-actions">
           <button type="button" id="switchToAddBtn" hidden>＋ Tạo tài liệu mới</button>
@@ -230,14 +234,19 @@
         </div>
       </div>
 
-      <form id="editform" novalidate>
+      <form id="editform" class="clean-doc-form" novalidate>
         <input type="hidden" name="id">
+
+        <label class="field-full">
+          Tiêu đề tài liệu*
+          <input name="title" required placeholder="Nhập tiêu đề…">
+        </label>
+
         <div class="formgrid">
-          <label>Tiêu đề*<input name="title" required placeholder="Nhập tiêu đề tài liệu"></label>
-          <label>Tác giả<input name="author" placeholder="Tác giả / Tổ chức"></label>
           <label>Danh mục<select name="category" id="editcat"></select></label>
-          <label>Chuyên ngành<input name="specialty" placeholder="VD: Ung thư phổi, Ung thư vú…"></label>
-          <label>Năm xuất bản<input name="year" type="number" min="1800" max="2100" placeholder="VD: 2026"></label>
+          <label>Năm xuất bản<input name="year" type="number" min="1800" max="2100" placeholder="YYYY"></label>
+          <label>Chuyên ngành (tự tạo thư mục con trên Drive)<input name="specialty" placeholder="VD: Ung thư phổi, Ung thư vú…"></label>
+          <label>Tác giả / Tổ chức<input name="author" placeholder="VD: NCCN, ESMO, Bộ Y tế…"></label>
           <label>Ngày cập nhật*<input name="updated" type="date" required></label>
           <label>Định dạng
             <select name="format" id="editFormat">
@@ -251,9 +260,8 @@
             </select>
           </label>
           <label>Từ khóa (phân cách dấu phẩy)<input name="keywords" placeholder="VD: NCCN, phổi, miễn dịch"></label>
+          <label>Nguồn tham khảo<input name="source" placeholder="Tạp chí, hội nghị, hướng dẫn…"></label>
         </div>
-        <label>Tóm tắt<textarea name="summary" placeholder="Mô tả ngắn gọn nội dung tài liệu"></textarea></label>
-        <label>Nguồn tham khảo<textarea name="source" placeholder="Tạp chí, hội nghị, tổ chức ban hành…"></textarea></label>
 
         <div id="currentAttachment" class="current-box" hidden>
           <div>
@@ -268,67 +276,96 @@
 
         <div class="storage-section">
           <div class="storage-section-head">
-            <strong>1. Tạo trang đọc toàn văn (không mở popup, giữ nguyên 100% nội dung gốc)</strong>
-            <span class="meta">Lưu tại <code>articles/</code> trên GitHub để đọc trực tiếp ngay trên trang</span>
+            <strong>Nơi lưu trữ tài liệu</strong>
+            <span id="storageRecommend" class="meta">Mặc định Google Drive cho PDF, Word, PPT, Excel, Video; GitHub cho Markdown.</span>
           </div>
+
+          <div class="storage-radio-stack" role="radiogroup" aria-label="Nơi lưu trữ tài liệu">
+            <label class="storage-radio-row">
+              <input type="radio" name="storageMode" value="gdrive" checked>
+              <span class="storage-radio-ico gdrive-ico" aria-hidden="true">▲</span>
+              <span class="storage-radio-body">
+                <strong>Google Drive</strong>
+                <small>Lưu file trực tiếp vào Drive (tự tạo thư mục theo danh mục &amp; chuyên ngành)</small>
+              </span>
+            </label>
+
+            <label class="storage-radio-row">
+              <input type="radio" name="storageMode" value="github">
+              <span class="storage-radio-ico github-ico" aria-hidden="true">⛁</span>
+              <span class="storage-radio-body">
+                <strong>GitHub</strong>
+                <small>Phù hợp với Markdown (.md) và công cụ tính toán nhỏ (không đẩy file nhị phân lớn)</small>
+              </span>
+            </label>
+
+            <label class="storage-radio-row">
+              <input type="radio" name="storageMode" value="external">
+              <span class="storage-radio-ico ext-ico" aria-hidden="true">↗</span>
+              <span class="storage-radio-body">
+                <strong>Liên kết có sẵn</strong>
+                <small>Google Drive, PubMed, DOI hoặc website học thuật khác</small>
+              </span>
+            </label>
+          </div>
+
           <div id="uploadTargetBox" class="upload-target-box">
             <span id="uploadTargetText" class="meta"></span>
-            <button type="button" id="inlineConnectGithubBtn" hidden>🔑 Kết nối GitHub ngay</button>
-          </div>
-          <label>
-            Tải tệp tài liệu từ máy để tạo trang đọc nguyên văn (.docx, .md, .txt)
-            <input name="articleFile" id="formArticleFile" type="file" accept=".docx,.md,.txt">
-            <span id="articleFileHint" class="field-hint">Tự động trích xuất đầy đủ nội dung & bảng biểu nguyên văn thành tệp <code>articles/…md</code> (không thay đổi nội dung gốc).</span>
-          </label>
-          <details class="verbatim-details">
-            <summary>Hoặc dán / chỉnh sửa trực tiếp nội dung nguyên văn (Markdown / văn bản)</summary>
-            <label>
-              Nội dung toàn văn (tùy chọn – dùng khi lấy nội dung từ Google Drive / PDF)
-              <textarea name="fullContent" id="formFullContent" class="verbatim-textarea" placeholder="Dán toàn bộ nội dung tài liệu nguyên văn vào đây (giữ nguyên cấu trúc tiêu đề, danh sách, bảng… để hiển thị trực tiếp trên trang mà không cần mở popup)."></textarea>
-            </label>
-          </details>
-        </div>
-
-        <div class="storage-section">
-          <div class="storage-section-head">
-            <strong>2. Lưu trữ tệp gốc (ưu tiên Kho Google Drive thay cho thư mục documents/ trên GitHub)</strong>
-            <a id="formDriveFolderLink" class="btn-link" href="https://drive.google.com/drive/folders/1PdTVl1ufcYcoF4-DLAXz8YQL1C9UJbcV?usp=drive_link" target="_blank" rel="noopener noreferrer">☁ Mở kho Google Drive để tải tệp lên ↗</a>
-          </div>
-          <span id="storageRecommend" class="field-hint" style="margin-bottom:8px">Đưa tệp gốc (PDF, Word, PPT, Excel, Video) vào Kho Google Drive rồi dán liên kết chia sẻ bên dưới.</span>
-          <div class="radio-group radio-group-3" role="radiogroup" aria-label="Chọn nơi lưu trữ tệp gốc">
-            <label class="radio-card">
-              <input type="radio" name="storageMode" value="gdrive" checked>
-              <span><strong>☁ Kho Google Drive</strong><small>Lưu tệp gốc PDF, Word, PPT, Excel, Video</small></span>
-            </label>
-            <label class="radio-card">
-              <input type="radio" name="storageMode" value="github">
-              <span><strong>⛁ GitHub (articles/)</strong><small>Chỉ dùng cho bài Markdown / công cụ HTML</small></span>
-            </label>
-            <label class="radio-card">
-              <input type="radio" name="storageMode" value="external">
-              <span><strong>↗ Liên kết ngoài / Không có tệp gốc</strong><small>DOI, PubMed hoặc chỉ đọc toàn văn ở mục 1</small></span>
-            </label>
+            <div class="upload-target-btns">
+              <button type="button" id="inlineConnectDriveBtn" hidden>☁ Kết nối Drive</button>
+              <button type="button" id="inlineConnectGithubBtn" hidden>🔑 Kết nối GitHub</button>
+            </div>
           </div>
 
-          <div id="formGdriveWrap">
-            <label>
-              Đường dẫn chia sẻ tệp trên Google Drive
-              <div class="input-with-btn">
+          <!-- Drag & Drop Upload Zone (shown for Google Drive & GitHub modes) -->
+          <div id="formDropzoneWrap">
+            <div id="formDropzone" class="dropzone" tabindex="0" role="button" aria-label="Kéo thả hoặc chọn tài liệu">
+              <input name="file" id="formFileInput" type="file" accept=".pdf,.doc,.docx,.rtf,.odt,.ppt,.pptx,.odp,.key,.xls,.xlsx,.ods,.csv,.mp4,.webm,.mov,.m4v,.md,.txt,.html,.htm,.json" hidden>
+              <div class="dropzone-icon" aria-hidden="true">☁↑</div>
+              <strong id="dropzoneTitle">Kéo thả hoặc chọn tài liệu</strong>
+              <span id="dropzoneFormats" class="meta">PDF, DOCX, PPTX, XLSX, MP4, MD</span>
+              <span id="dropzoneDest" class="dropzone-dest">Nơi lưu: Google Drive</span>
+              <div id="dropzoneFileInfo" class="dropzone-file" hidden></div>
+            </div>
+
+            <div id="driveShareWrap" class="drive-share-row">
+              <label>
+                Quyền chia sẻ file trên Google Drive (chỉ áp dụng cho file này, không công khai toàn bộ Drive)
+                <select name="shareMode" id="formShareMode">
+                  <option value="private">Riêng tư (chỉ chủ sở hữu / người được cấp quyền trên Drive)</option>
+                  <option value="anyone_reader">Bất kỳ ai có đường liên kết (Chỉ xem / tải theo quyền Drive)</option>
+                </select>
+              </label>
+            </div>
+
+            <div id="uploadProgressBox" class="upload-progress-box" hidden>
+              <div class="upload-progress-head">
+                <strong id="uploadProgressLabel">Đang tải lên…</strong>
+                <span id="uploadProgressPct">0%</span>
+              </div>
+              <div class="upload-progress-track">
+                <div id="uploadProgressFill" class="upload-progress-fill"></div>
+              </div>
+              <div class="upload-progress-foot">
+                <span id="uploadProgressDetail" class="meta"></span>
+                <button type="button" id="retryUploadBtn" class="primary" hidden>↻ Thử lại</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="formGdriveLinkFallback">
+            <details class="verbatim-details">
+              <summary>Hoặc dán đường dẫn Google Drive có sẵn (nếu file đã nằm trên Drive)</summary>
+              <div class="input-with-btn" style="margin-top:8px">
                 <input name="gdriveUrl" id="formGdriveUrl" type="text" placeholder="https://drive.google.com/file/d/FILE_ID/view?usp=sharing">
                 <button type="button" id="checkFormDriveBtn">Kiểm tra</button>
               </div>
-              <span id="formDriveHint" class="field-hint">Dùng để tải xuống tệp gốc hoặc xem trực tiếp trên trang (không mở popup).</span>
-            </label>
+            </details>
           </div>
 
-          <div id="formGithubWrap" hidden>
+          <div id="formGithubPathWrap" hidden>
             <label>
-              Tải tệp bài viết / công cụ lên GitHub (.md, .txt, .html, .json)
-              <input name="file" id="formGithubFile" type="file" accept=".md,.txt,.html,.htm,.json,.csv">
-              <span id="fileHint" class="field-hint">Tệp .md/.txt lưu tại <code>articles/</code>; công cụ tính toán lưu tại <code>calculators/</code>. Tệp PDF/Office/Video nên lưu vào Kho Google Drive.</span>
-            </label>
-            <label>
-              Hoặc đường dẫn nội bộ sẵn có trong repository GitHub
+              Hoặc đường dẫn nội bộ sẵn có trên GitHub
               <div class="input-with-btn">
                 <input name="githubPath" id="formGithubPath" type="text" placeholder="VD: articles/ten-bai.md">
                 <button type="button" id="checkFormGithubBtn">Kiểm tra</button>
@@ -338,25 +375,44 @@
 
           <div id="formExternalWrap" hidden>
             <label>
-              Liên kết HTTPS khác (để trống nếu không cần liên kết ngoài)
+              Đường dẫn liên kết có sẵn (Google Drive, PubMed, DOI, website…)
               <div class="input-with-btn">
-                <input name="externalUrl" id="formExternalUrl" type="text" placeholder="https://doi.org/... hoặc để trống">
+                <input name="externalUrl" id="formExternalUrl" type="text" placeholder="https://drive.google.com/... hoặc https://doi.org/...">
                 <button type="button" id="checkFormExtBtn">Kiểm tra</button>
               </div>
             </label>
           </div>
 
+          <details class="verbatim-details">
+            <summary>Tùy chọn: Tạo thêm trang đọc toàn văn nguyên bản (articles/….md – không mở popup)</summary>
+            <label style="margin-top:8px">
+              Trích xuất nguyên văn từ tệp .docx / .md / .txt (khi chạy server.py cục bộ)
+              <input name="articleFile" id="formArticleFile" type="file" accept=".docx,.md,.txt">
+            </label>
+            <label>
+              Hoặc dán trực tiếp nội dung nguyên văn (Markdown)
+              <textarea name="fullContent" id="formFullContent" class="verbatim-textarea" placeholder="Dán toàn bộ nội dung nguyên văn để đọc trực tiếp trên trang…"></textarea>
+            </label>
+          </details>
+
           <p id="formLinkCheckMsg" class="field-check" hidden></p>
         </div>
+
+        <label class="field-full">
+          Tóm tắt tài liệu
+          <textarea name="summary" placeholder="Nhập tóm tắt…"></textarea>
+        </label>
 
         <label class="inline-check">
           <input name="demo" type="checkbox"> Dữ liệu minh họa
         </label>
 
-        <div class="form-actions">
-          <button type="submit" id="submitBtn" class="primary">Thêm tài liệu</button>
-          <button type="button" id="submitPublishBtn" class="primary" hidden>↑ Lưu & tải thẳng lên GitHub</button>
-          <button type="button" id="cancelEditBtn">Làm mới biểu mẫu</button>
+        <div class="form-actions-full">
+          <button type="submit" id="submitBtn" class="primary btn-publish-lg">💾 Lưu và công bố</button>
+          <div class="form-actions-secondary">
+            <button type="button" id="saveDraftOnlyBtn">Lưu bản nháp (IndexedDB)</button>
+            <button type="button" id="cancelEditBtn">Làm mới biểu mẫu</button>
+          </div>
         </div>
       </form>
     </section>
@@ -365,7 +421,7 @@
       <div class="mode-bar">
         <div>
           <strong>Thay thế tệp hoặc liên kết tài liệu</strong>
-          <div class="meta">Giữ nguyên ID và metadata hiện có, chỉ cập nhật phiên bản tệp mới trên Google Drive hoặc GitHub.</div>
+          <div class="meta">Giữ nguyên ID và metadata hiện có; tải phiên bản mới lên Google Drive (Resumable Upload), GitHub hoặc đổi liên kết.</div>
         </div>
         <div class="mode-bar-actions">
           <button type="button" id="replaceBackBtn">← Danh sách</button>
@@ -388,17 +444,41 @@
 
         <div class="radio-group radio-group-3" role="radiogroup" aria-label="Phương thức thay thế">
           <label class="radio-card">
-            <input type="radio" name="replaceMode" value="file" checked>
-            <span><strong>⛁ Tải tệp mới từ máy</strong><small>Lưu trực tiếp lên GitHub / thư mục dự án</small></span>
+            <input type="radio" name="replaceMode" value="gdrive_upload" checked>
+            <span><strong>☁ Tải tệp mới lên Google Drive</strong><small>Resumable upload thay phiên bản mới</small></span>
           </label>
           <label class="radio-card">
             <input type="radio" name="replaceMode" value="gdrive">
-            <span><strong>☁ Đường dẫn Google Drive</strong><small>PDF, Word, PPT, Excel, Video</small></span>
+            <span><strong>🔗 Đổi link Google Drive</strong><small>Dán liên kết Drive có sẵn</small></span>
           </label>
           <label class="radio-card">
-            <input type="radio" name="replaceMode" value="url">
-            <span><strong>↗ Liên kết HTTPS khác</strong><small>DOI, PubMed, website nguồn</small></span>
+            <input type="radio" name="replaceMode" value="file">
+            <span><strong>⛁ Tải Markdown lên GitHub</strong><small>Chỉ cho .md / công cụ nhỏ</small></span>
           </label>
+        </div>
+
+        <div id="replaceDriveUploadWrap">
+          <label>
+            Chọn tệp phiên bản mới tải lên Google Drive*
+            <input name="driveFile" id="replaceDriveFileInput" type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.mp4,.webm,.mov,.md">
+            <span id="replaceDriveFilePreview" class="field-hint">Hỗ trợ resumable upload cho file dung lượng lớn.</span>
+          </label>
+          <label>
+            Quyền chia sẻ file mới trên Drive
+            <select name="replaceShareMode" id="replaceShareMode">
+              <option value="private">Riêng tư (mặc định an toàn)</option>
+              <option value="anyone_reader">Bất kỳ ai có đường liên kết (Chỉ xem)</option>
+            </select>
+          </label>
+          <div id="replaceProgressBox" class="upload-progress-box" hidden>
+            <div class="upload-progress-head">
+              <strong id="replaceProgressLabel">Đang tải phiên bản mới…</strong>
+              <span id="replaceProgressPct">0%</span>
+            </div>
+            <div class="upload-progress-track">
+              <div id="replaceProgressFill" class="upload-progress-fill"></div>
+            </div>
+          </div>
         </div>
 
         <div id="replaceGdriveWrap" hidden>
@@ -425,33 +505,12 @@
           <p id="replaceLinkCheckMsg" class="field-check" hidden></p>
         </div>
 
-        <div id="replaceFileWrap">
+        <div id="replaceFileWrap" hidden>
           <label>
-            Chọn tệp phiên bản mới từ máy*
-            <input name="file" id="replaceFileInput" type="file" accept=".pdf,.doc,.docx,.rtf,.odt,.ppt,.pptx,.odp,.key,.xls,.xlsx,.ods,.csv,.md,.txt,.html,.htm,.json,.mp4,.webm,.mov,.m4v">
-            <span id="replaceFilePreview" class="field-hint">Định dạng và đường dẫn đích sẽ được cập nhật tự động theo tệp đã chọn.</span>
+            Chọn tệp Markdown / công cụ mới cho GitHub*
+            <input name="file" id="replaceFileInput" type="file" accept=".md,.txt,.html,.htm,.json,.csv">
+            <span id="replaceFilePreview" class="field-hint">Lưu tại articles/ hoặc calculators/ trên GitHub.</span>
           </label>
-        </div>
-
-        <div id="replaceUrlWrap" hidden>
-          <div class="formgrid">
-            <label>
-              Liên kết HTTPS mới*
-              <input name="url" id="replaceUrlInput" type="text" placeholder="https://...">
-            </label>
-            <label>
-              Định dạng tài liệu
-              <select name="format" id="replaceFormatInput">
-                <option>PDF</option>
-                <option>Word</option>
-                <option>PowerPoint</option>
-                <option>Excel</option>
-                <option>Video</option>
-                <option>Markdown</option>
-                <option>Link</option>
-              </select>
-            </label>
-          </div>
         </div>
 
         <label>
@@ -464,7 +523,7 @@
         </label>
 
         <div class="form-actions">
-          <button type="submit" class="primary">Xác nhận thay thế tài liệu</button>
+          <button type="submit" id="replaceSubmitBtn" class="primary">Xác nhận thay thế tài liệu</button>
           <button type="button" id="replaceCancelBtn">Hủy</button>
         </div>
       </form>
@@ -473,8 +532,48 @@
     <section class="tab-panel" id="tab-sync" data-panel="sync" hidden>
       <div class="sync-grid">
         <div class="sync-card">
-          <h3>Xác thực GitHub an toàn (Upload trực tiếp)</h3>
-          <p class="meta">Sử dụng <strong>Fine-grained Personal Access Token</strong> chỉ cấp quyền <code>Contents: Read and write</code> cho repository này. Token <strong>chỉ lưu tạm trong bộ nhớ phiên trình duyệt</strong>, không bao giờ ghi vào mã nguồn hay <code>localStorage</code> và tự xóa khi đóng/tải lại trang.</p>
+          <h3>1. Kết nối Google Drive (OAuth 2.0)</h3>
+          <p class="meta">Chỉ dùng <strong>OAuth Client ID công khai</strong> (không dùng Client Secret). Access token chỉ giữ tạm trong bộ nhớ RAM trình duyệt, <strong>không lưu vào <code>localStorage</code></strong> và tự xóa khi đóng trang hoặc ngắt kết nối.</p>
+          <label>
+            Google OAuth 2.0 Client ID (Web Application)
+            <input id="driveClientIdInput" type="text" autocomplete="off" spellcheck="false" placeholder="1234567890-xxxx.apps.googleusercontent.com">
+          </label>
+          <div class="formgrid">
+            <label>
+              Phạm vi quyền OAuth (Scope)
+              <select id="driveScopeSelect">
+                <option value="https://www.googleapis.com/auth/drive.file">drive.file (Khuyên dùng – quyền tối thiểu)</option>
+                <option value="https://www.googleapis.com/auth/drive">drive (Khi cần ghi vào thư mục tạo sẵn ngoài app)</option>
+              </select>
+            </label>
+            <label>
+              Thư mục gốc Drive (Folder ID hoặc URL)
+              <input id="driveRootInput" type="text" placeholder="1PdTVl1ufcYcoF4-DLAXz8YQL1C9UJbcV">
+            </label>
+          </div>
+          <div id="driveAuthStatus" class="field-check" hidden></div>
+          <div class="sync-actions">
+            <button type="button" id="driveConnectBtn" class="primary">☁ Kết nối Google Drive</button>
+            <button type="button" id="driveDisconnectBtn" class="danger-ghost" hidden>Ngắt kết nối Drive</button>
+            <a class="btn-link" href="docs/GOOGLE_DRIVE_SETUP.md" target="_blank" rel="noopener noreferrer">Hướng dẫn cấu hình OAuth ↗</a>
+          </div>
+          <div class="drive-tree-box">
+            <strong>Cấu trúc thư mục tự động trên Google Drive</strong>
+            <pre class="drive-tree">Google Drive
+└── Oncology-Library (thư mục gốc)
+    ├── 01. Lectures / [Chuyên ngành]
+    ├── 02. Landmark Trials / [Chuyên ngành]
+    ├── 03. Clinical Guidelines / [Chuyên ngành]
+    ├── 04. Clinical Protocols / [Chuyên ngành]
+    ├── 05. Calculators
+    ├── 06. Others
+    └── 99. Backup</pre>
+          </div>
+        </div>
+
+        <div class="sync-card">
+          <h3>2. Đồng bộ <code>data/documents.json</code> lên GitHub</h3>
+          <p class="meta">Dùng <strong>Fine-grained PAT</strong> chỉ cấp quyền <code>Contents: Read and write</code> cho repository này (giữ trong RAM phiên). Tự kiểm tra xung đột <code>sha</code> trước khi ghi; không đẩy bản sao file nhị phân lên GitHub.</p>
           <div class="formgrid">
             <label>
               Repository GitHub
@@ -486,39 +585,42 @@
             </label>
           </div>
           <label>
-            GitHub Personal Access Token (Fine-grained PAT)
-            <input id="ghTokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_… (không lưu vào mã nguồn)">
+            GitHub Fine-grained PAT (không lưu vào mã nguồn / localStorage)
+            <input id="ghTokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…">
           </label>
           <div id="ghAuthStatus" class="field-check" hidden></div>
           <div class="sync-actions">
             <button type="button" id="ghConnectBtn" class="primary">Xác thực GitHub</button>
-            <button type="button" id="ghDisconnectBtn" class="danger-ghost" hidden>Đăng xuất & xóa token</button>
-            <a class="btn-link" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Tạo Fine-grained Token ↗</a>
+            <button type="button" id="ghDisconnectBtn" class="danger-ghost" hidden>Đăng xuất GitHub</button>
+            <a class="btn-link" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Tạo Fine-grained PAT ↗</a>
           </div>
-        </div>
 
-        <div class="sync-card">
-          <h3>Tóm tắt thay đổi & Công bố</h3>
+          <hr class="sync-divider">
           <div id="syncSummary" class="sync-metrics"></div>
           <label>
-            Nội dung commit khi đẩy trực tiếp
-            <input id="ghCommitMsg" type="text" value="Update Oncology-Library documents">
+            Nội dung commit
+            <input id="ghCommitMsg" type="text" value="Update Oncology-Library documents.json">
           </label>
           <label class="inline-check">
-            <input type="checkbox" id="ghDeleteObsoleteCheck"> Tự động xóa các tệp cũ không còn dùng trên GitHub khi đẩy
+            <input type="checkbox" id="ghDeleteObsoleteCheck"> Xóa các tệp Markdown cũ không còn tham chiếu trên GitHub
           </label>
           <div id="ghPublishLog" class="field-check" hidden></div>
           <div class="sync-actions">
-            <button type="button" id="ghPublishBtn" class="primary" disabled>↑ Đẩy trực tiếp lên GitHub</button>
-            <button type="button" id="syncExportBtn">Xuất documents.json</button>
+            <button type="button" id="ghPublishBtn" class="primary" disabled>↑ Đồng bộ lên GitHub</button>
+            <button type="button" id="syncExportBtn">Xuất JSON dự phòng</button>
             <button type="button" id="syncGithubBtn">Mở GitHub</button>
             <button type="button" id="discardDraftBtn" class="danger-ghost">Khôi phục gốc</button>
           </div>
         </div>
       </div>
 
+      <div id="idbDraftBox" class="checklist-box" hidden>
+        <h3>Bản nháp đã lưu trong IndexedDB</h3>
+        <p id="idbDraftInfo" class="meta"></p>
+      </div>
+
       <div id="uploadChecklist" class="checklist-box" hidden>
-        <h3>Tệp mới / thay thế cần đưa lên GitHub</h3>
+        <h3>Tệp Markdown / công cụ mới cần đưa lên GitHub</h3>
         <div id="uploadChecklistItems" class="checklist-items"></div>
       </div>
 
@@ -528,13 +630,24 @@
       </div>
 
       <div class="checklist-box">
-        <h3>Phân bổ lưu trữ hiện tại & Cách công bố thủ công</h3>
+        <h3>Phân bổ lưu trữ hiện tại</h3>
         <div id="storageStatsBar" class="sync-metrics sync-metrics-4"></div>
-        <ol class="sync-steps" style="margin-top:12px">
-          <li><strong>Cách 1 (Trực tiếp):</strong> Xác thực bằng Fine-grained PAT ở khung trên rồi nhấn <strong>Đẩy trực tiếp lên GitHub</strong> — hệ thống tự tải tệp mới vào <code>articles/</code>, <code>calculators/</code> hoặc <code>documents/</code> và cập nhật <code>data/documents.json</code>.</li>
-          <li><strong>Cách 2 (Thủ công):</strong> Không cần token — tải các tệp mới vào đúng thư mục trên GitHub, sau đó chọn <strong>Xuất documents.json</strong> và thay thế <code>data/documents.json</code> rồi commit lên nhánh <code>main</code>.</li>
-        </ol>
       </div>
+    </section>
+
+    <section class="tab-panel" id="tab-migrate" data-panel="migrate" hidden>
+      <div class="mode-bar">
+        <div>
+          <strong>Di chuyển tài liệu nhị phân hiện có từ GitHub sang Google Drive</strong>
+          <div class="meta">Kiểm kê các tệp hiện lưu trong <code>documents/</code> trên GitHub, tải sang Google Drive, xác minh File ID và cập nhật <code>data/documents.json</code>. Không tự xóa bản gốc khi chưa xác nhận và không viết lại lịch sử Git.</div>
+        </div>
+        <div class="mode-bar-actions">
+          <button type="button" id="scanMigrationBtn" class="primary">🔍 Kiểm kê tệp trên GitHub</button>
+        </div>
+      </div>
+
+      <div id="migrationStatus" class="field-check" hidden></div>
+      <div id="migrationList" class="admin-list"></div>
     </section>
   </dialog>
 
@@ -545,6 +658,10 @@
     </div>
     <p id="confirmMessage"></p>
     <p id="confirmNote" class="meta" hidden></p>
+    <label id="confirmDeleteDriveWrap" class="inline-check confirm-extra-check" hidden>
+      <input type="checkbox" id="confirmDeleteDriveCheck">
+      <span>Đồng thời đưa file gốc trên Google Drive vào Thùng rác (mặc định chỉ xóa khỏi danh mục)</span>
+    </label>
     <div class="form-actions">
       <button type="button" id="confirmOk" class="danger">Xác nhận</button>
       <button type="button" id="confirmCancel">Hủy</button>

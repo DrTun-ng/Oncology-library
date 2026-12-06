@@ -38,8 +38,10 @@ const EXT_MAP = {
   json: 'Link'
 };
 const MAX_GITHUB_FILE_BYTES = 20 * 1024 * 1024;
-const DRAFT_KEY = 'oncology-admin-draft-v1';
-const DEFAULT_DRIVE_FOLDER = 'https://drive.google.com/drive/folders/1PdTVl1ufcYcoF4-DLAXz8YQL1C9UJbcV?usp=drive_link';
+const LEGACY_DRAFT_KEY = 'oncology-admin-draft-v1';
+const DEFAULT_DRIVE_ROOT_ID = '1PdTVl1ufcYcoF4-DLAXz8YQL1C9UJbcV';
+const DEFAULT_DRIVE_FOLDER = `https://drive.google.com/drive/folders/${DEFAULT_DRIVE_ROOT_ID}?usp=drive_link`;
+const GITHUB_ALLOWED_EXTS = new Set(['md', 'txt', 'html', 'htm', 'json', 'csv']);
 
 const $ = s => document.querySelector(s);
 const el = (tag, text, cls) => {
@@ -57,13 +59,20 @@ let page = 'home';
 let lastListPage = 'home';
 let repository = '';
 let driveFolder = DEFAULT_DRIVE_FOLDER;
+let driveRootFolderId = DEFAULT_DRIVE_ROOT_ID;
+let googleClientId = '';
 let adminMode = false;
 let editingId = null;
 let activeTab = 'list';
 
 // Runtime-only GitHub authentication state (never written to source code or localStorage)
 let ghAuth = null;
+let remoteJsonSha = null;
 let localServerAvailable = false;
+let idbDraftSavedAt = null;
+let selectedFormFile = null;
+let lastFailedUploadTask = null;
+let migrationItems = [];
 
 const temporary = new Map();
 const temporaryArticles = new Map();
@@ -257,6 +266,24 @@ function revokeTemp(id) {
   temporary.delete(id);
 }
 
+function formatBytes(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function extractDriveFolderId(raw) {
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  const m = val.match(/\/folders\/([\w-]+)/);
+  if (m) return m[1];
+  if (/^[\w-]{10,}$/.test(val)) return val;
+  return '';
+}
+
 function canonicalDoc(d) {
   const obj = {
     id: String(d.id || ''),
@@ -275,6 +302,21 @@ function canonicalDoc(d) {
   };
   const cp = String(d.contentPath || '').trim();
   if (cp) obj.contentPath = cp;
+  const st = String(d.storage || '').trim();
+  if (st) obj.storage = st;
+  const driveFileId = String(d.driveFileId || '').trim();
+  if (driveFileId) obj.driveFileId = driveFileId;
+  const fileName = String(d.fileName || '').trim();
+  if (fileName) obj.fileName = fileName;
+  const mimeType = String(d.mimeType || '').trim();
+  if (mimeType) obj.mimeType = mimeType;
+  if (d.fileSize !== null && d.fileSize !== undefined && d.fileSize !== '' && Number(d.fileSize) > 0) {
+    obj.fileSize = Number(d.fileSize);
+  }
+  const driveFolderPath = String(d.driveFolderPath || '').trim();
+  if (driveFolderPath) obj.driveFolderPath = driveFolderPath;
+  const shareMode = String(d.shareMode || '').trim();
+  if (shareMode) obj.shareMode = shareMode;
   return obj;
 }
 
@@ -331,26 +373,50 @@ function computeChanges() {
   return { added, edited, replaced, deleted, obsoleteFiles, uploadFiles, total };
 }
 
-function saveDraft() {
-  if (!ready) return;
-  const changes = computeChanges();
-  try {
-    if (changes.total > 0) {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({
-        baseSignature,
-        repository,
-        docs: docs.map(canonicalDoc)
-      }));
-    } else {
-      localStorage.removeItem(DRAFT_KEY);
-    }
-  } catch {}
+function updateIdbDraftUI() {
+  const box = $('#idbDraftBox');
+  const info = $('#idbDraftInfo');
+  if (!box || !info) return;
+  const c = computeChanges();
+  if (c.total > 0 && idbDraftSavedAt) {
+    box.hidden = false;
+    const when = new Date(idbDraftSavedAt).toLocaleString('vi-VN');
+    info.textContent = `Đã tự động sao lưu ${c.total} thay đổi chưa đồng bộ vào IndexedDB lúc ${when}. Bản nháp sẽ vẫn còn khi tải lại trang và sẽ tự xóa sau khi đồng bộ thành công lên GitHub.`;
+  } else {
+    box.hidden = true;
+    info.textContent = '';
+  }
 }
 
-function clearDraftStorage() {
+async function saveDraft() {
+  if (!ready) return;
+  const changes = computeChanges();
+  try { localStorage.removeItem(LEGACY_DRAFT_KEY); } catch {}
   try {
-    localStorage.removeItem(DRAFT_KEY);
+    if (changes.total > 0 && window.OncologyDraftDB) {
+      idbDraftSavedAt = new Date().toISOString();
+      await window.OncologyDraftDB.saveDraft({
+        baseSignature,
+        repository,
+        driveRootFolderId,
+        googleClientId,
+        docs: docs.map(canonicalDoc)
+      });
+    } else if (window.OncologyDraftDB) {
+      idbDraftSavedAt = null;
+      await window.OncologyDraftDB.clearAll();
+    }
   } catch {}
+  updateIdbDraftUI();
+}
+
+async function clearDraftStorage() {
+  idbDraftSavedAt = null;
+  try { localStorage.removeItem(LEGACY_DRAFT_KEY); } catch {}
+  try {
+    if (window.OncologyDraftDB) await window.OncologyDraftDB.clearAll();
+  } catch {}
+  updateIdbDraftUI();
 }
 
 function showStatus(msg, isError = false) {
@@ -379,7 +445,7 @@ function setFieldCheck(selector, state, text) {
   box.className = `field-check ${state || ''}`.trim();
 }
 
-function confirmAction({ title, message, note = '', okText = 'Xác nhận', danger = true }) {
+function confirmAction({ title, message, note = '', okText = 'Xác nhận', danger = true, extraCheckboxLabel = '' }) {
   return new Promise(resolve => {
     const dlg = $('#confirmDialog');
     $('#confirmTitle').textContent = title;
@@ -392,20 +458,35 @@ function confirmAction({ title, message, note = '', okText = 'Xác nhận', dang
       noteEl.hidden = true;
       noteEl.textContent = '';
     }
+
+    const extraWrap = $('#confirmDeleteDriveWrap');
+    const extraCheck = $('#confirmDeleteDriveCheck');
+    if (extraWrap && extraCheck) {
+      extraCheck.checked = false;
+      if (extraCheckboxLabel) {
+        const span = extraWrap.querySelector('span');
+        if (span) span.textContent = extraCheckboxLabel;
+        extraWrap.hidden = false;
+      } else {
+        extraWrap.hidden = true;
+      }
+    }
+
     const okBtn = $('#confirmOk');
     const cancelBtn = $('#confirmCancel');
     okBtn.textContent = okText;
     okBtn.className = danger ? 'danger' : 'primary';
 
     let settled = false;
-    const finish = result => {
+    const finish = confirmed => {
       if (settled) return;
       settled = true;
+      const extraChecked = Boolean(extraCheckboxLabel && extraCheck && extraCheck.checked);
       okBtn.removeEventListener('click', onOk);
       cancelBtn.removeEventListener('click', onCancel);
       dlg.removeEventListener('close', onClose);
       if (dlg.open) dlg.close();
-      resolve(result);
+      resolve(extraCheckboxLabel ? { confirmed, extraChecked } : confirmed);
     };
     const onOk = () => finish(true);
     const onCancel = () => finish(false);
@@ -611,12 +692,23 @@ async function localExtractArticle(articlePath, file) {
   return data;
 }
 
-async function localSaveDocumentsJson() {
-  const payload = {
-    repository: repository || defaultRepoUrl(),
-    driveFolder: driveFolder || DEFAULT_DRIVE_FOLDER,
+function buildDocumentsPayload(repoOverride = '') {
+  const rootId = extractDriveFolderId($('#driveRootInput')?.value || driveRootFolderId) || DEFAULT_DRIVE_ROOT_ID;
+  const clientId = String($('#driveClientIdInput')?.value || googleClientId || '').trim();
+  driveRootFolderId = rootId;
+  googleClientId = clientId;
+  driveFolder = `https://drive.google.com/drive/folders/${rootId}?usp=drive_link`;
+  return {
+    repository: repoOverride || repository || defaultRepoUrl(),
+    driveFolder,
+    driveRootFolderId: rootId,
+    googleClientId: clientId,
     documents: docs.map(canonicalDoc)
   };
+}
+
+async function localSaveDocumentsJson() {
+  const payload = buildDocumentsPayload();
   const r = await fetch('/api/local-save-json', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -628,37 +720,114 @@ async function localSaveDocumentsJson() {
   }
   originalDocs = clone(payload.documents);
   baseSignature = JSON.stringify(originalDocs);
-  clearDraftStorage();
+  await clearDraftStorage();
   return data;
 }
 
 function syncDriveFolderLinks() {
-  const href = safeURL(driveFolder || DEFAULT_DRIVE_FOLDER) || DEFAULT_DRIVE_FOLDER;
-  for (const sel of ['#openDriveFolder', '#adminDriveLink', '#formDriveFolderLink']) {
+  const rootId = extractDriveFolderId(driveRootFolderId) || DEFAULT_DRIVE_ROOT_ID;
+  const href = safeURL(driveFolder || `https://drive.google.com/drive/folders/${rootId}?usp=drive_link`) || DEFAULT_DRIVE_FOLDER;
+  for (const sel of ['#openDriveFolder', '#adminDriveLink']) {
     const link = $(sel);
     if (link) link.href = href;
   }
 }
 
+function updateDriveStatusUI() {
+  const connected = Boolean(window.OncologyDrive?.isConnected());
+  const sess = window.OncologyDrive?.getSession();
+  const discBtn = $('#driveDisconnectBtn');
+  if (discBtn) discBtn.hidden = !connected;
+
+  const badge = $('#driveAuthBadge');
+  if (badge) {
+    badge.hidden = !connected;
+    if (connected) {
+      badge.textContent = sess?.userEmail ? `✓ Drive (${sess.userEmail})` : '✓ Google Drive';
+    }
+  }
+  updateUploadTargetUI();
+}
+
+async function connectGoogleDrive() {
+  if (!window.OncologyDrive) {
+    setFieldCheck('#driveAuthStatus', 'error', 'Không tải được mô-đun Google Drive (assets/drive.js).');
+    return;
+  }
+  const clientId = String($('#driveClientIdInput')?.value || '').trim();
+  const scope = String($('#driveScopeSelect')?.value || 'https://www.googleapis.com/auth/drive.file');
+  const rootRaw = String($('#driveRootInput')?.value || '').trim();
+  const rootId = extractDriveFolderId(rootRaw) || DEFAULT_DRIVE_ROOT_ID;
+
+  if (!clientId) {
+    setFieldCheck('#driveAuthStatus', 'error', 'Vui lòng nhập Google OAuth 2.0 Client ID (xem docs/GOOGLE_DRIVE_SETUP.md).');
+    $('#driveClientIdInput')?.focus();
+    return;
+  }
+
+  const btn = $('#driveConnectBtn');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Đang mở đăng nhập Google…';
+  }
+  setFieldCheck('#driveAuthStatus', '', 'Đang xác thực Google OAuth 2.0 (token chỉ lưu tạm trong RAM)…');
+
+  try {
+    const sess = await window.OncologyDrive.connect({ clientId, scope });
+    googleClientId = clientId;
+    driveRootFolderId = rootId;
+    driveFolder = `https://drive.google.com/drive/folders/${rootId}?usp=drive_link`;
+    syncDriveFolderLinks();
+    const who = sess?.userEmail ? `${sess.userName ? sess.userName + ' · ' : ''}${sess.userEmail}` : 'Tài khoản Google';
+    const scopeShort = scope.endsWith('/drive.file') ? 'drive.file (tối thiểu)' : 'drive';
+    setFieldCheck('#driveAuthStatus', 'ok', `✓ Đã kết nối Google Drive (${who}) · Scope: ${scopeShort} · Thư mục gốc: ${rootId}.`);
+    updateDriveStatusUI();
+    updateBadgesAndBanner();
+  } catch (err) {
+    setFieldCheck('#driveAuthStatus', 'error', `Kết nối Google Drive thất bại: ${err.message}`);
+    updateDriveStatusUI();
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '☁ Kết nối Google Drive';
+    }
+  }
+}
+
+function disconnectGoogleDrive() {
+  window.OncologyDrive?.disconnect();
+  setFieldCheck('#driveAuthStatus', '', 'Đã ngắt kết nối Google Drive và thu hồi access token khỏi bộ nhớ phiên.');
+  updateDriveStatusUI();
+  updateBadgesAndBanner();
+}
+
 function updateUploadTargetUI() {
   const textEl = $('#uploadTargetText');
-  const connectBtn = $('#inlineConnectGithubBtn');
-  const publishBtn = $('#submitPublishBtn');
+  const driveBtn = $('#inlineConnectDriveBtn');
+  const ghBtn = $('#inlineConnectGithubBtn');
   if (!textEl) return;
 
-  if (localServerAvailable) {
-    textEl.textContent = '✓ Đang chạy máy chủ cục bộ (server.py): tệp chọn từ máy sẽ được lưu trực tiếp vào thư mục dự án và tự cập nhật data/documents.json.';
-    connectBtn.hidden = true;
-    publishBtn.hidden = true;
-  } else if (ghAuth?.canPush) {
-    textEl.textContent = `✓ Đã kết nối GitHub (@${ghAuth.login} · ${ghAuth.owner}/${ghAuth.repo}): nhấn "Lưu & tải thẳng lên GitHub" để tải tệp từ máy lên website ngay.`;
-    connectBtn.hidden = true;
-    publishBtn.hidden = false;
+  const driveOk = Boolean(window.OncologyDrive?.isConnected());
+  const ghOk = Boolean(ghAuth?.canPush);
+
+  if (driveBtn) driveBtn.hidden = driveOk;
+  if (ghBtn) ghBtn.hidden = localServerAvailable || ghOk;
+
+  const parts = [];
+  if (driveOk) {
+    const sess = window.OncologyDrive.getSession();
+    parts.push(`✓ Google Drive đã kết nối${sess?.userEmail ? ` (${sess.userEmail})` : ''}`);
   } else {
-    textEl.textContent = 'ℹ Chưa kết nối GitHub: bấm "Kết nối GitHub ngay" để tải tệp từ máy thẳng lên Oncology-library (GitHub Pages), hoặc lưu bản nháp cục bộ.';
-    connectBtn.hidden = false;
-    publishBtn.hidden = true;
+    parts.push('○ Google Drive chưa kết nối');
   }
+  if (localServerAvailable) {
+    parts.push('✓ Máy chủ cục bộ (server.py) sẵn sàng ghi data/documents.json');
+  } else if (ghOk) {
+    parts.push(`✓ GitHub đã xác thực (@${ghAuth.login})`);
+  } else {
+    parts.push('○ GitHub chưa xác thực (bản nháp lưu an toàn bằng IndexedDB)');
+  }
+  textEl.textContent = parts.join(' · ');
 }
 
 async function connectGithub() {
@@ -722,6 +891,7 @@ async function connectGithub() {
       branch,
       canPush
     };
+    remoteJsonSha = contentsRes.ok ? (contentsRes.data?.sha || null) : null;
     repository = parsed.url;
     // Clear token from DOM input immediately; keep only in runtime memory
     $('#ghTokenInput').value = '';
@@ -748,6 +918,7 @@ async function connectGithub() {
 
 function disconnectGithub() {
   ghAuth = null;
+  remoteJsonSha = null;
   $('#ghTokenInput').value = '';
   setFieldCheck('#ghAuthStatus', '', 'Đã đăng xuất và xóa token khỏi bộ nhớ phiên.');
   setFieldCheck('#ghPublishLog', '', '');
@@ -790,6 +961,40 @@ async function ghDeleteFile(owner, repo, path, branch, token, message) {
   return r.data;
 }
 
+async function ghPutDocumentsJsonWithConflictCheck(payloadStr, commitMsg) {
+  if (!ghAuth?.canPush) {
+    throw Error('Chưa xác thực GitHub với quyền ghi (Contents: Read and write).');
+  }
+  const latestSha = await ghGetSha(ghAuth.owner, ghAuth.repo, 'data/documents.json', ghAuth.branch, ghAuth.token);
+  if (remoteJsonSha && latestSha && latestSha !== remoteJsonSha) {
+    const overwrite = await confirmAction({
+      title: 'Phát hiện xung đột data/documents.json trên GitHub',
+      message: 'Tệp data/documents.json trên GitHub đã thay đổi từ một phiên hoặc thiết bị khác kể từ lúc bạn kết nối.',
+      note: 'Chọn "Hủy" để tải lại trang và tránh ghi đè dữ liệu của phiên khác, hoặc chọn "Ghi đè bằng bản hiện tại" nếu bạn chắc chắn muốn áp dụng danh mục đang mở.',
+      okText: 'Ghi đè bằng bản hiện tại',
+      danger: true
+    });
+    if (!overwrite) {
+      throw Error('Đã hủy ghi do phát hiện xung đột phiên bản trên GitHub. Hãy tải lại trang để đồng bộ bản mới nhất.');
+    }
+  }
+  const body = {
+    message: commitMsg,
+    content: utf8ToBase64(payloadStr),
+    branch: ghAuth.branch
+  };
+  if (latestSha) body.sha = latestSha;
+  const r = await ghRequest(`/repos/${ghAuth.owner}/${ghAuth.repo}/contents/data/documents.json`, ghAuth.token, {
+    method: 'PUT',
+    body: JSON.stringify(body)
+  });
+  if (!r.ok) {
+    throw Error(`Lỗi ghi data/documents.json: ${r.data?.message || r.status}`);
+  }
+  remoteJsonSha = r.data?.content?.sha || latestSha || null;
+  return r.data;
+}
+
 async function publishToGithub() {
   if (!ghAuth || !ghAuth.canPush) {
     setFieldCheck('#ghPublishLog', 'error', 'Cần xác thực GitHub với token có quyền ghi (Contents: Read and write) trước khi đẩy thay đổi.');
@@ -801,20 +1006,30 @@ async function publishToGithub() {
     return;
   }
 
+  // Enforce architecture rule: never push duplicate binary files to GitHub
+  const forbiddenBinary = c.uploadFiles.find(item => {
+    const ext = (item.name.split('.').pop() || '').toLowerCase();
+    return !GITHUB_ALLOWED_EXTS.has(ext);
+  });
+  if (forbiddenBinary) {
+    setFieldCheck('#ghPublishLog', 'error', `Không đẩy tệp nhị phân "${forbiddenBinary.name}" lên GitHub. Hãy lưu tệp PDF/Word/PPT/Excel/Video lên Google Drive.`);
+    return;
+  }
+
   const deleteObs = $('#ghDeleteObsoleteCheck').checked;
-  const commitMsg = $('#ghCommitMsg').value.trim() || 'Update Oncology-Library documents';
+  const commitMsg = $('#ghCommitMsg').value.trim() || 'Update Oncology-Library documents.json';
   const confirmed = await confirmAction({
-    title: 'Xác nhận đẩy thay đổi lên GitHub',
-    message: `Đẩy ${c.total} thay đổi (${c.uploadFiles.length} tệp mới/thay thế và data/documents.json${deleteObs && c.obsoleteFiles.length ? `, xóa ${c.obsoleteFiles.length} tệp cũ` : ''}) lên ${ghAuth.owner}/${ghAuth.repo} (${ghAuth.branch})?`,
-    note: 'GitHub Pages sẽ tự động cập nhật sau khi commit được đẩy lên nhánh chính.',
-    okText: 'Đẩy lên GitHub',
+    title: 'Xác nhận đồng bộ lên GitHub',
+    message: `Đồng bộ ${c.total} thay đổi (${c.uploadFiles.length} tệp Markdown/công cụ và data/documents.json${deleteObs && c.obsoleteFiles.length ? `, xóa ${c.obsoleteFiles.length} tệp cũ` : ''}) lên ${ghAuth.owner}/${ghAuth.repo} (${ghAuth.branch})?`,
+    note: 'Hệ thống sẽ tự kiểm tra xung đột (sha) trước khi ghi data/documents.json. GitHub Pages sẽ cập nhật sau ít phút.',
+    okText: 'Đồng bộ lên GitHub',
     danger: false
   });
   if (!confirmed) return;
 
   const btn = $('#ghPublishBtn');
   btn.disabled = true;
-  btn.textContent = 'Đang đẩy lên GitHub…';
+  btn.textContent = 'Đang đồng bộ…';
 
   try {
     for (const item of c.uploadFiles) {
@@ -830,39 +1045,28 @@ async function publishToGithub() {
       }
     }
 
-    setFieldCheck('#ghPublishLog', '', 'Đang cập nhật data/documents.json…');
-    const payload = JSON.stringify({
-      repository: repository || `https://github.com/${ghAuth.owner}/${ghAuth.repo}`,
-      driveFolder: driveFolder || DEFAULT_DRIVE_FOLDER,
-      documents: docs.map(canonicalDoc)
-    }, null, 2) + '\n';
-    const jsonRes = await ghPutFile(
-      ghAuth.owner,
-      ghAuth.repo,
-      'data/documents.json',
-      ghAuth.branch,
-      ghAuth.token,
-      utf8ToBase64(payload),
-      commitMsg
-    );
+    setFieldCheck('#ghPublishLog', '', 'Đang kiểm tra xung đột và cập nhật data/documents.json…');
+    const payload = JSON.stringify(buildDocumentsPayload(`https://github.com/${ghAuth.owner}/${ghAuth.repo}`), null, 2) + '\n';
+    const jsonRes = await ghPutDocumentsJsonWithConflictCheck(payload, commitMsg);
 
     for (const id of [...temporary.keys()]) revokeTemp(id);
     temporaryArticles.clear();
     deletedStack.length = 0;
     originalDocs = clone(docs.map(canonicalDoc));
     baseSignature = JSON.stringify(originalDocs);
-    clearDraftStorage();
+    await clearDraftStorage();
 
     filters();
     render();
     const shortSha = jsonRes?.commit?.sha ? jsonRes.commit.sha.slice(0, 7) : '';
-    setFieldCheck('#ghPublishLog', 'ok', `✓ Đã đẩy thành công lên ${ghAuth.owner}/${ghAuth.repo} (${ghAuth.branch})${shortSha ? ` · commit ${shortSha}` : ''}.`);
-    showStatus('Đã đẩy thay đổi trực tiếp lên GitHub thành công! GitHub Pages sẽ cập nhật sau ít phút.');
+    setFieldCheck('#ghPublishLog', 'ok', `✓ Đã đồng bộ thành công lên ${ghAuth.owner}/${ghAuth.repo} (${ghAuth.branch})${shortSha ? ` · commit ${shortSha}` : ''}.`);
+    showStatus('Đã đồng bộ data/documents.json lên GitHub thành công! Tài liệu sẽ bền vững sau khi tải lại trang hoặc mở từ thiết bị khác.');
   } catch (err) {
-    setFieldCheck('#ghPublishLog', 'error', `Đẩy lên GitHub thất bại: ${err.message}`);
-    showStatus(`Đẩy lên GitHub thất bại: ${err.message}`, true);
+    await saveDraft();
+    setFieldCheck('#ghPublishLog', 'error', `Đồng bộ GitHub thất bại (bản nháp đã được giữ an toàn trong IndexedDB): ${err.message}`);
+    showStatus(`Đồng bộ GitHub thất bại: ${err.message}`, true);
   } finally {
-    btn.textContent = '↑ Đẩy trực tiếp lên GitHub';
+    btn.textContent = '↑ Đồng bộ lên GitHub';
     renderSyncPanel();
   }
 }
@@ -929,6 +1133,16 @@ function updateBadgesAndBanner() {
 
   const localBadge = $('#localModeBadge');
   if (localBadge) localBadge.hidden = !localServerAvailable;
+
+  const driveBadge = $('#driveAuthBadge');
+  if (driveBadge) {
+    const driveOk = Boolean(window.OncologyDrive?.isConnected());
+    const sess = window.OncologyDrive?.getSession();
+    driveBadge.hidden = !driveOk;
+    if (driveOk) {
+      driveBadge.textContent = sess?.userEmail ? `✓ Drive (${sess.userEmail})` : '✓ Google Drive';
+    }
+  }
 
   const authBadge = $('#authBadge');
   authBadge.hidden = !ghAuth;
@@ -1352,12 +1566,16 @@ async function openReader(d) {
   if (d.demo) chips.append(el('span', 'MINH HỌA', 'chip demo'));
 
   $('#readerTitle').textContent = d.title;
-  $('#readerMeta').textContent = [
+  const readerMetaParts = [
     d.author || 'Chưa cung cấp tác giả',
     d.year || 'Chưa rõ năm',
     `Cập nhật ${d.updated || '—'}`,
     `Nguồn: ${d.source || 'Chưa cung cấp'}`
-  ].join(' · ');
+  ];
+  if (d.fileName) readerMetaParts.push(`Tệp: ${d.fileName}`);
+  if (d.fileSize) readerMetaParts.push(formatBytes(d.fileSize));
+  if (d.driveFolderPath) readerMetaParts.push(`Thư mục Drive: ${d.driveFolderPath}`);
+  $('#readerMeta').textContent = readerMetaParts.join(' · ');
 
   const sumBox = $('#readerSummaryBox');
   if (d.summary || (d.keywords && d.keywords.length)) {
@@ -1525,6 +1743,7 @@ function switchTab(tabName) {
   if (tabName === 'list') renderAdminList();
   else if (tabName === 'replace') renderReplaceSelect();
   else if (tabName === 'sync') renderSyncPanel();
+  else if (tabName === 'migrate') renderMigrationList();
 }
 
 function renderAdminList() {
@@ -1571,13 +1790,19 @@ function renderAdminList() {
     if (stInfo) chips.append(el('span', stInfo[0], stInfo[1]));
 
     const title = el('div', d.title, 'admin-row-title');
-    const meta = el('div', [
+    const metaParts = [
       `ID: ${d.id}`,
       d.author || 'Chưa rõ tác giả',
       d.year || 'Chưa rõ năm',
       `Cập nhật ${d.updated || '—'}`
-    ].join(' · '), 'meta');
-    const urlText = el('div', d.url ? `${sInfo.label}: ${d.url}` : 'Chưa đính kèm tệp hoặc liên kết', 'admin-row-url');
+    ];
+    if (d.fileSize) metaParts.push(formatBytes(d.fileSize));
+    if (d.driveFolderPath) metaParts.push(`📁 ${d.driveFolderPath}`);
+    const meta = el('div', metaParts.join(' · '), 'meta');
+    const urlLabel = d.driveFileId
+      ? `${sInfo.label} (ID: ${d.driveFileId}${d.fileName ? ` · ${d.fileName}` : ''}): ${d.url}`
+      : (d.url ? `${sInfo.label}: ${d.url}` : 'Chưa đính kèm tệp hoặc liên kết');
+    const urlText = el('div', urlLabel, 'admin-row-url');
 
     main.append(chips, title, meta, urlText);
 
@@ -1640,11 +1865,73 @@ function renderAdminList() {
   }
 }
 
+function setUploadProgress(percent, label = '', detail = '', showRetry = false) {
+  const box = $('#uploadProgressBox');
+  if (!box) return;
+  if (percent === null) {
+    box.hidden = true;
+    $('#retryUploadBtn').hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const pct = Math.max(0, Math.min(100, Math.round(percent)));
+  $('#uploadProgressLabel').textContent = label || 'Đang tải lên…';
+  $('#uploadProgressPct').textContent = `${pct}%`;
+  $('#uploadProgressFill').style.width = `${pct}%`;
+  $('#uploadProgressDetail').textContent = detail || '';
+  $('#retryUploadBtn').hidden = !showRetry;
+}
+
+function setFormSelectedFile(file) {
+  selectedFormFile = file || null;
+  const infoEl = $('#dropzoneFileInfo');
+  if (!infoEl) return;
+  if (!file) {
+    infoEl.hidden = true;
+    infoEl.textContent = '';
+    return;
+  }
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  const detectedFmt = EXT_MAP[ext];
+  if (detectedFmt) {
+    $('#editform').elements.format.value = detectedFmt;
+    updateStorageRecommendation();
+  }
+  const clearCheck = $('#editform').elements.clearAttachment;
+  if (clearCheck) clearCheck.checked = false;
+
+  const sizeStr = formatBytes(file.size) || `${file.size} B`;
+  const mimeStr = file.type || 'application/octet-stream';
+  infoEl.hidden = false;
+  infoEl.textContent = `✓ Đã chọn: ${file.name} (${sizeStr} · ${mimeStr})`;
+}
+
 function toggleFormStorageUI() {
-  const mode = $('#editform').elements.storageMode.value;
-  $('#formGdriveWrap').hidden = mode !== 'gdrive';
-  $('#formGithubWrap').hidden = mode !== 'github';
-  $('#formExternalWrap').hidden = mode !== 'external';
+  const form = $('#editform');
+  const mode = form.elements.storageMode.value;
+  const dropWrap = $('#formDropzoneWrap');
+  const shareWrap = $('#driveShareWrap');
+  const driveFallback = $('#formGdriveLinkFallback');
+  const ghPathWrap = $('#formGithubPathWrap');
+  const extWrap = $('#formExternalWrap');
+  const destEl = $('#dropzoneDest');
+  const fmtsEl = $('#dropzoneFormats');
+
+  if (dropWrap) dropWrap.hidden = mode === 'external';
+  if (shareWrap) shareWrap.hidden = mode !== 'gdrive';
+  if (driveFallback) driveFallback.hidden = mode !== 'gdrive';
+  if (ghPathWrap) ghPathWrap.hidden = mode !== 'github';
+  if (extWrap) extWrap.hidden = mode !== 'external';
+
+  if (destEl && fmtsEl) {
+    if (mode === 'gdrive') {
+      destEl.textContent = 'Nơi lưu: Google Drive (Resumable Upload)';
+      fmtsEl.textContent = 'PDF, DOCX, PPTX, XLSX, MP4, MOV, MD';
+    } else if (mode === 'github') {
+      destEl.textContent = 'Nơi lưu: GitHub (articles/ hoặc calculators/)';
+      fmtsEl.textContent = 'Chỉ khuyến nghị Markdown (.md), .txt, .html, .json, .csv';
+    }
+  }
   setFieldCheck('#formLinkCheckMsg', '', '');
 }
 
@@ -1653,16 +1940,18 @@ function updateStorageRecommendation() {
   const fmt = form.elements.format.value;
   const cat = form.elements.category.value;
   if (fmt === 'Markdown' || cat === 'calculators') {
-    $('#storageRecommend').textContent = 'Gợi ý: Bài viết Markdown và công cụ tính toán (Calculators) nên lưu trên GitHub.';
+    $('#storageRecommend').textContent = 'Gợi ý: Bài viết Markdown và công cụ tính toán (Calculators) phù hợp lưu trên GitHub.';
   } else if (DRIVE_PREFERRED_FORMATS.has(fmt)) {
-    $('#storageRecommend').textContent = `Gợi ý: Tài liệu ${fmt} nên lưu trên Google Drive để hỗ trợ xem trước, tải xuống và giữ repository nhẹ.`;
+    $('#storageRecommend').textContent = `Gợi ý: Tài liệu ${fmt} nên lưu trực tiếp lên Google Drive (mặc định) để xem trực tuyến và giữ GitHub nhẹ.`;
   } else {
-    $('#storageRecommend').textContent = 'Chọn Google Drive cho tài liệu dung lượng lớn, hoặc GitHub cho Markdown, JSON, Calculators.';
+    $('#storageRecommend').textContent = 'Mặc định Google Drive cho PDF, Word, PPT, Excel, Video; GitHub cho Markdown, JSON, Calculators.';
   }
 }
 
 function openAddForm() {
   editingId = null;
+  selectedFormFile = null;
+  lastFailedUploadTask = null;
   const form = $('#editform');
   form.reset();
   form.elements.id.value = '';
@@ -1670,18 +1959,20 @@ function openAddForm() {
   form.elements.category.value = page !== 'home' ? page : 'lectures';
   form.elements.clearAttachment.checked = false;
   form.elements.storageMode.value = 'gdrive';
+  if (form.elements.shareMode) form.elements.shareMode.value = 'private';
+  setFormSelectedFile(null);
+  setUploadProgress(null);
   toggleFormStorageUI();
   updateStorageRecommendation();
   updateUploadTargetUI();
 
   $('#formModeTitle').textContent = 'Thêm tài liệu mới';
-  $('#formModeSub').textContent = 'Chọn vị trí lưu trữ Google Drive hoặc GitHub. Không nhập dữ liệu định danh người bệnh.';
+  $('#formModeSub').textContent = 'Tải file trực tiếp lên Google Drive (Resumable Upload), lưu Markdown lên GitHub, hoặc dán liên kết có sẵn. Không nhập dữ liệu định danh người bệnh.';
   $('#tabFormBtn').textContent = 'Thêm tài liệu';
-  $('#submitBtn').textContent = 'Thêm tài liệu';
+  $('#submitBtn').textContent = '💾 Lưu và công bố';
   $('#cancelEditBtn').textContent = 'Làm mới biểu mẫu';
   $('#switchToAddBtn').hidden = true;
   $('#currentAttachment').hidden = true;
-  $('#fileHint').textContent = 'Bài viết .md lưu tại articles/, công cụ tính toán lưu tại calculators/, tệp khác lưu tại documents/.';
 
   switchTab('form');
   form.elements.title.focus();
@@ -1691,6 +1982,8 @@ function openEditForm(id) {
   const d = docs.find(x => x.id === id);
   if (!d) return;
   editingId = d.id;
+  selectedFormFile = null;
+  lastFailedUploadTask = null;
 
   const form = $('#editform');
   form.reset();
@@ -1707,6 +2000,7 @@ function openEditForm(id) {
   form.elements.source.value = d.source || '';
   form.elements.demo.checked = Boolean(d.demo);
   form.elements.clearAttachment.checked = false;
+  if (form.elements.shareMode) form.elements.shareMode.value = d.shareMode || 'private';
 
   const stKey = detectStorage(d);
   if (stKey === 'gdrive') {
@@ -1719,6 +2013,8 @@ function openEditForm(id) {
     form.elements.storageMode.value = 'external';
     form.elements.externalUrl.value = d.url || '';
   }
+  setFormSelectedFile(null);
+  setUploadProgress(null);
   toggleFormStorageUI();
   updateStorageRecommendation();
   updateUploadTargetUI();
@@ -1726,16 +2022,18 @@ function openEditForm(id) {
   $('#formModeTitle').textContent = `Chỉnh sửa: ${d.title}`;
   $('#formModeSub').textContent = `ID: ${d.id} · Vị trí hiện tại: ${storageInfo(stKey).label}`;
   $('#tabFormBtn').textContent = 'Đang chỉnh sửa';
-  $('#submitBtn').textContent = 'Lưu thay đổi';
+  $('#submitBtn').textContent = '💾 Lưu thay đổi và công bố';
   $('#cancelEditBtn').textContent = 'Hủy chỉnh sửa';
   $('#switchToAddBtn').hidden = false;
 
   const attBox = $('#currentAttachment');
   attBox.hidden = false;
-  $('#currentAttachmentText').textContent = d.url
-    ? `${storageInfo(stKey).chip} · ${d.format} · ${d.url}`
-    : 'Chưa đính kèm tệp hoặc liên kết nào.';
-  $('#fileHint').textContent = 'Chỉ chọn tệp mới nếu bạn muốn tải phiên bản mới lên GitHub; để trống để giữ nguyên đường dẫn bên dưới.';
+  const attDetails = [storageInfo(stKey).chip, d.format];
+  if (d.fileName) attDetails.push(d.fileName);
+  if (d.fileSize) attDetails.push(formatBytes(d.fileSize));
+  if (d.driveFolderPath) attDetails.push(d.driveFolderPath);
+  if (d.url) attDetails.push(d.url);
+  $('#currentAttachmentText').textContent = d.url ? attDetails.join(' · ') : 'Chưa đính kèm tệp hoặc liên kết nào.';
 
   switchTab('form');
   form.elements.title.focus();
@@ -1785,7 +2083,6 @@ function updateReplacePreview() {
     `Đường dẫn hiện tại: ${d.url || 'Chưa có'}`,
     `Cập nhật: ${d.updated || '—'}`
   ].join(' · ');
-  $('#replaceFormatInput').value = VALID_FORMATS.includes(d.format) ? d.format : 'PDF';
   if ([...$('#replaceGdriveFormat').options].some(o => o.value === d.format)) {
     $('#replaceGdriveFormat').value = d.format;
   }
@@ -1795,20 +2092,22 @@ function updateReplacePreview() {
 function openReplaceForm(id) {
   const form = $('#replaceform');
   form.reset();
-  form.elements.replaceMode.value = 'file';
+  form.elements.replaceMode.value = 'gdrive_upload';
   form.elements.touchDate.checked = true;
   toggleReplaceModeUI();
   setFieldCheck('#replaceLinkCheckMsg', '', '');
-  $('#replaceFilePreview').textContent = 'Định dạng và đường dẫn đích sẽ được cập nhật tự động theo tệp đã chọn.';
+  $('#replaceProgressBox').hidden = true;
+  $('#replaceDriveFilePreview').textContent = 'Hỗ trợ resumable upload cho file dung lượng lớn.';
+  $('#replaceFilePreview').textContent = 'Lưu tại articles/ hoặc calculators/ trên GitHub.';
   renderReplaceSelect(id);
   switchTab('replace');
 }
 
 function toggleReplaceModeUI() {
   const mode = $('#replaceform').elements.replaceMode.value;
+  $('#replaceDriveUploadWrap').hidden = mode !== 'gdrive_upload';
   $('#replaceGdriveWrap').hidden = mode !== 'gdrive';
   $('#replaceFileWrap').hidden = mode !== 'file';
-  $('#replaceUrlWrap').hidden = mode !== 'url';
 }
 
 function renderSyncPanel() {
@@ -1844,6 +2143,14 @@ function renderSyncPanel() {
 
   const repoField = $('#ghRepoInput');
   if (!repoField.value) repoField.value = defaultRepoUrl();
+
+  const rootField = $('#driveRootInput');
+  if (rootField && !rootField.value) rootField.value = driveRootFolderId || DEFAULT_DRIVE_ROOT_ID;
+  const cidField = $('#driveClientIdInput');
+  if (cidField && !cidField.value && googleClientId) cidField.value = googleClientId;
+
+  updateDriveStatusUI();
+  updateIdbDraftUI();
 
   $('#ghDisconnectBtn').hidden = !ghAuth;
   $('#ghPublishBtn').disabled = !(ghAuth && ghAuth.canPush && c.total > 0);
@@ -1912,16 +2219,38 @@ async function requestDelete(id) {
   if (idx === -1) return;
   const d = docs[idx];
   const isLocalOrig = d.url && !/^https?:\/\//i.test(d.url) && originalDocs.some(o => o.url === d.url);
-  const confirmed = await confirmAction({
+  const driveFileId = d.driveFileId || parseGoogleDrive(d.url)?.id || '';
+  const canTrashDrive = Boolean(driveFileId && window.OncologyDrive?.isConnected());
+
+  const res = await confirmAction({
     title: 'Xác nhận xóa tài liệu',
     message: `Bạn có chắc muốn xóa tài liệu "${d.title}" khỏi danh mục?`,
     note: isLocalOrig
-      ? `Lưu ý: Tệp trên GitHub "${d.url}" sẽ được liệt kê trong mục GitHub & Đồng bộ. Bạn vẫn có thể khôi phục trước khi công bố.`
-      : 'Bạn vẫn có thể khôi phục tài liệu này trong mục Quản trị trước khi công bố.',
+      ? `Lưu ý: Tệp trên GitHub "${d.url}" sẽ được liệt kê trong mục Drive & GitHub. Bạn vẫn có thể khôi phục trước khi đồng bộ.`
+      : (driveFileId && !canTrashDrive
+        ? 'Lưu ý: Thao tác này chỉ xóa tài liệu khỏi danh mục website, KHÔNG xóa file gốc trên Google Drive (kết nối Google Drive nếu muốn tùy chọn đưa file vào Thùng rác).'
+        : 'Bạn vẫn có thể khôi phục tài liệu này trong mục Quản trị trước khi đồng bộ lên GitHub.'),
     okText: 'Xóa tài liệu',
-    danger: true
+    danger: true,
+    extraCheckboxLabel: canTrashDrive
+      ? `Đồng thời đưa file gốc trên Google Drive vào Thùng rác (File ID: ${driveFileId.slice(0, 12)}…) — mặc định chỉ xóa khỏi danh mục`
+      : ''
   });
+
+  const confirmed = typeof res === 'object' ? res.confirmed : res;
+  const alsoTrashDrive = typeof res === 'object' ? res.extraChecked : false;
   if (!confirmed) return;
+
+  let driveTrashNote = '';
+  if (alsoTrashDrive && driveFileId && window.OncologyDrive?.isConnected()) {
+    try {
+      await window.OncologyDrive.trashFile(driveFileId);
+      driveTrashNote = ' · Đã đưa file gốc trên Google Drive vào Thùng rác.';
+    } catch (err) {
+      showStatus(`Chưa đưa được file gốc trên Google Drive vào Thùng rác (${err.message}). Đã dừng thao tác xóa để đảm bảo an toàn.`, true);
+      return;
+    }
+  }
 
   docs.splice(idx, 1);
   linkCheckResults.delete(d.id);
@@ -1938,16 +2267,16 @@ async function requestDelete(id) {
       await localSaveDocumentsJson();
       filters();
       render();
-      showStatus(`Đã xóa tài liệu "${d.title}" và cập nhật trực tiếp vào data/documents.json. Bạn vẫn có thể nhấn Khôi phục bên dưới nếu cần.`);
+      showStatus(`Đã xóa tài liệu "${d.title}" và cập nhật trực tiếp vào data/documents.json${driveTrashNote}`);
       return;
     } catch (err) {
       showStatus(`Đã xóa trong phiên nhưng lỗi ghi tệp cục bộ: ${err.message}`, true);
     }
   }
-  saveDraft();
+  await saveDraft();
   filters();
   render();
-  showStatus(`Đã xóa tài liệu "${d.title}". Bạn có thể nhấn Khôi phục bên dưới nếu cần hoàn tác.`);
+  showStatus(`Đã xóa tài liệu "${d.title}" khỏi danh mục${driveTrashNote} Hãy đồng bộ lên GitHub ở tab Drive & GitHub để áp dụng vĩnh viễn.`);
 }
 
 async function restoreDeleted(id) {
@@ -2008,17 +2337,13 @@ async function discardAllChanges() {
 }
 
 function exportDocumentsJson() {
-  const payload = {
-    repository: repository || defaultRepoUrl(),
-    driveFolder: driveFolder || DEFAULT_DRIVE_FOLDER,
-    documents: docs.map(canonicalDoc)
-  };
+  const payload = buildDocumentsPayload();
   saveBlob(
     new Blob([JSON.stringify(payload, null, 2) + '\n'], { type: 'application/json' }),
     'documents.json'
   );
   if ($('#editor').open) {
-    showStatus('Đã xuất tệp documents.json. Hãy thay thế data/documents.json trên GitHub để công bố.');
+    showStatus('Đã xuất tệp documents.json dự phòng (bao gồm đầy đủ metadata Google Drive).');
   }
 }
 
@@ -2139,10 +2464,17 @@ $('#github').onclick = openGithubRepo;
 $('#syncGithubBtn').onclick = openGithubRepo;
 $('#discardDraftBtn').onclick = discardAllChanges;
 
-// GitHub Auth & Publish
+// Google Drive & GitHub Auth & Publish
+$('#driveConnectBtn').onclick = connectGoogleDrive;
+$('#driveDisconnectBtn').onclick = disconnectGoogleDrive;
 $('#ghConnectBtn').onclick = connectGithub;
 $('#ghDisconnectBtn').onclick = disconnectGithub;
 $('#ghPublishBtn').onclick = publishToGithub;
+
+$('#inlineConnectDriveBtn').onclick = () => {
+  switchTab('sync');
+  $('#driveClientIdInput').focus();
+};
 
 // Admin List Filters
 $('#adminSearch').addEventListener('input', renderAdminList);
@@ -2157,23 +2489,42 @@ $('#editform').querySelectorAll('input[name="storageMode"]').forEach(r => {
 $('#editFormat').addEventListener('change', updateStorageRecommendation);
 $('#editcat').addEventListener('change', updateStorageRecommendation);
 
-$('#formGithubFile').addEventListener('change', e => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  const cat = $('#editform').elements.category.value;
-  const meta = buildFileMeta(file, editingId || 'new', cat);
-  if (!meta) {
-    $('#fileHint').textContent = 'Định dạng tệp không được hỗ trợ.';
-    return;
+// Drag & Drop + File Picker for Add/Edit Form
+const formDropzone = $('#formDropzone');
+const formFileInput = $('#formFileInput');
+
+if (formDropzone && formFileInput) {
+  formDropzone.addEventListener('click', () => formFileInput.click());
+  formDropzone.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      formFileInput.click();
+    }
+  });
+  formDropzone.addEventListener('dragover', e => {
+    e.preventDefault();
+    formDropzone.classList.add('dragover');
+  });
+  formDropzone.addEventListener('dragleave', () => {
+    formDropzone.classList.remove('dragover');
+  });
+  formDropzone.addEventListener('drop', e => {
+    e.preventDefault();
+    formDropzone.classList.remove('dragover');
+    const file = e.dataTransfer?.files?.[0];
+    if (file) setFormSelectedFile(file);
+  });
+  formFileInput.addEventListener('change', e => {
+    const file = e.target.files?.[0] || null;
+    if (file) setFormSelectedFile(file);
+  });
+}
+
+$('#retryUploadBtn').onclick = () => {
+  if (lastFailedUploadTask) {
+    handleEditFormSubmit(false);
   }
-  $('#editform').elements.format.value = meta.format;
-  $('#editform').elements.clearAttachment.checked = false;
-  updateStorageRecommendation();
-  const largeNote = DRIVE_PREFERRED_FORMATS.has(meta.format)
-    ? ' (Gợi ý: với tệp lớn, nên lưu trên Google Drive để giữ GitHub nhẹ.)'
-    : '';
-  $('#fileHint').textContent = `Đã nhận diện ${meta.format} → đường dẫn GitHub dự kiến: ${meta.repoPath}${largeNote}`;
-});
+};
 
 // Inline Link Check Buttons (Add/Edit & Replace)
 async function checkSingleInputLink(url, mode, targetSelector) {
@@ -2226,8 +2577,8 @@ $('#cancelEditBtn').onclick = () => {
   }
 };
 
-// Add / Edit Submit (supports direct local save via server.py and 1-click GitHub API upload)
-async function handleEditFormSubmit(publishNow = false) {
+// Add / Edit Submit (Google Drive Resumable Upload + GitHub conflict-checked sync + IndexedDB draft fallback)
+async function handleEditFormSubmit(draftOnly = false) {
   const form = $('#editform');
   const f = new FormData(form);
   const v = k => String(f.get(k) || '').trim();
@@ -2260,13 +2611,28 @@ async function handleEditFormSubmit(publishNow = false) {
 
   const id = isEdit ? existing.id : genId();
   const category = VALID_CATEGORIES.includes(v('category')) ? v('category') : 'other';
+  const specialty = v('specialty');
   const storageMode = v('storageMode') || 'gdrive';
+  const shareMode = v('shareMode') || 'private';
   let format = v('format');
   let url = '';
   let contentPath = isEdit ? String(existing.contentPath || '') : '';
+  let driveMeta = isEdit && !clearAttachment
+    ? {
+        driveFileId: existing.driveFileId || '',
+        fileName: existing.fileName || '',
+        mimeType: existing.mimeType || '',
+        fileSize: existing.fileSize || null,
+        driveFolderPath: existing.driveFolderPath || '',
+        shareMode: existing.shareMode || ''
+      }
+    : {};
+
   let uploadedFilePath = '';
-  let selectedFileObj = null;
-  let selectedFileMeta = null;
+  let selectedGhFile = null;
+  let selectedGhMeta = null;
+
+  const pickedFile = selectedFormFile || form.elements.file?.files?.[0] || null;
 
   // Verbatim full-content article extraction (.docx, .md, .txt or pasted full text)
   const articleFile = form.elements.articleFile?.files?.[0] || null;
@@ -2286,7 +2652,7 @@ async function handleEditFormSubmit(publishNow = false) {
     const ext = (articleFile.name.split('.').pop() || '').toLowerCase();
     if (ext === 'docx') {
       if (!localServerAvailable) {
-        showStatus('Để trích xuất tự động tệp .docx thành trang đọc nguyên văn, hãy chạy bằng "python3 server.py" trên máy hoặc dán toàn văn vào ô "Nội dung toàn văn" bên dưới.', true);
+        showStatus('Để trích xuất tự động tệp .docx thành trang đọc nguyên văn, hãy chạy bằng "python3 server.py" trên máy hoặc dán toàn văn vào ô "Nội dung toàn văn".', true);
         return;
       }
       pendingArticleFile = articleFile;
@@ -2308,58 +2674,163 @@ async function handleEditFormSubmit(publishNow = false) {
     contentPath = pendingArticlePath;
   }
 
-  if (isEdit && clearAttachment) {
-    url = '';
-    contentPath = '';
-    revokeTemp(id);
-    temporaryArticles.delete(id);
-  } else if (storageMode === 'gdrive') {
-    const gUrl = v('gdriveUrl');
-    if (gUrl) {
-      const gd = parseGoogleDrive(gUrl);
-      if (!gd || gd.invalid) {
-        showStatus('Liên kết Google Drive không hợp lệ. Vui lòng dán link chia sẻ dạng https://drive.google.com/file/d/FILE_ID/view hoặc Google Docs/Slides/Sheets.', true);
-        return;
-      }
-      url = gUrl;
-    } else if (isEdit && detectStorage(existing) === 'gdrive') {
-      url = existing.url;
-    } else if (contentPath) {
-      url = contentPath;
-    } else {
+  const submitBtn = $('#submitBtn');
+  const draftBtn = $('#saveDraftOnlyBtn');
+  submitBtn.disabled = true;
+  if (draftBtn) draftBtn.disabled = true;
+
+  try {
+    if (isEdit && clearAttachment) {
       url = '';
-    }
-    if (isEdit && existing.url !== url) revokeTemp(id);
-  } else if (storageMode === 'github') {
-    const file = form.elements.file.files?.[0] || null;
-    if (file && file.size === 0) {
-      showStatus('Tệp bạn chọn bị rỗng (0 byte), không thể tải lên.', true);
-      return;
-    }
-    if (file) {
-      const meta = buildFileMeta(file, id, category);
-      if (!meta) {
-        showStatus('Định dạng tệp không được hỗ trợ.', true);
-        return;
+      contentPath = '';
+      driveMeta = {};
+      revokeTemp(id);
+      temporaryArticles.delete(id);
+    } else if (storageMode === 'gdrive') {
+      if (pickedFile) {
+        if (pickedFile.size === 0) {
+          showStatus('Tệp bạn chọn bị rỗng (0 byte), không thể tải lên.', true);
+          return;
+        }
+        const ext = (pickedFile.name.split('.').pop() || '').toLowerCase();
+        if (EXT_MAP[ext]) format = EXT_MAP[ext];
+
+        if (draftOnly) {
+          // Save file blob to IndexedDB for later upload
+          if (window.OncologyDraftDB) {
+            await window.OncologyDraftDB.saveBlob(id, {
+              kind: 'pending-drive-upload',
+              file: pickedFile,
+              name: pickedFile.name,
+              size: pickedFile.size,
+              type: pickedFile.type,
+              shareMode
+            });
+          }
+          driveMeta = {
+            fileName: pickedFile.name,
+            mimeType: pickedFile.type || 'application/octet-stream',
+            fileSize: pickedFile.size,
+            shareMode
+          };
+          url = isEdit ? existing.url : '';
+        } else {
+          if (!window.OncologyDrive?.isConnected()) {
+            showStatus('Chưa kết nối Google Drive. Hãy bấm "☁ Kết nối Drive" (tab Drive & GitHub) để tải tệp trực tiếp lên Drive, hoặc dán liên kết Google Drive có sẵn.', true);
+            return;
+          }
+          lastFailedUploadTask = { id, file: pickedFile };
+          setUploadProgress(5, 'Đang tạo / kiểm tra thư mục trên Google Drive…', `${catLabel(category)}${specialty ? ' / ' + specialty : ''}`, false);
+
+          const rootId = extractDriveFolderId($('#driveRootInput')?.value || driveRootFolderId) || DEFAULT_DRIVE_ROOT_ID;
+          const folderInfo = await window.OncologyDrive.ensureCategoryFolder({
+            rootFolderId: rootId,
+            category,
+            specialty
+          });
+
+          setUploadProgress(12, `Đang tải "${pickedFile.name}" lên Google Drive…`, `Đích: ${folderInfo.folderPath}`, false);
+          const upRes = await window.OncologyDrive.resumableUpload({
+            file: pickedFile,
+            folderId: folderInfo.folderId,
+            shareMode,
+            onProgress: ({ loaded, total, percent }) => {
+              const uiPct = Math.max(12, Math.min(98, percent));
+              setUploadProgress(uiPct, `Đang tải lên Google Drive (${percent}%)…`, `${formatBytes(loaded)} / ${formatBytes(total)} · ${folderInfo.folderPath}`, false);
+            }
+          });
+
+          lastFailedUploadTask = null;
+          setUploadProgress(100, '✓ Đã tải tệp lên Google Drive thành công', `File ID: ${upRes.driveFileId} · ${folderInfo.folderPath}`, false);
+
+          url = upRes.url;
+          driveMeta = {
+            driveFileId: upRes.driveFileId,
+            fileName: upRes.fileName,
+            mimeType: upRes.mimeType,
+            fileSize: upRes.fileSize,
+            driveFolderPath: folderInfo.folderPath,
+            shareMode
+          };
+          if (window.OncologyDraftDB) {
+            await window.OncologyDraftDB.deleteBlob(id).catch(() => {});
+          }
+        }
+      } else {
+        const gUrl = v('gdriveUrl');
+        if (gUrl) {
+          const gd = parseGoogleDrive(gUrl);
+          if (!gd || gd.invalid) {
+            showStatus('Liên kết Google Drive không hợp lệ. Vui lòng dán link chia sẻ dạng https://drive.google.com/file/d/FILE_ID/view hoặc chọn file để tải lên.', true);
+            return;
+          }
+          url = gUrl;
+          driveMeta = { ...driveMeta, driveFileId: gd.id || driveMeta.driveFileId || '' };
+        } else if (isEdit && detectStorage(existing) === 'gdrive') {
+          url = existing.url;
+        } else if (contentPath) {
+          url = contentPath;
+        } else {
+          url = '';
+        }
       }
-      if (!localServerAvailable && file.size > MAX_GITHUB_FILE_BYTES) {
-        showStatus('Tệp vượt quá 20 MB. Hãy đưa tệp vào Kho Google Drive rồi dán liên kết chia sẻ.', true);
-        return;
+      if (isEdit && existing.url !== url) revokeTemp(id);
+    } else if (storageMode === 'github') {
+      if (pickedFile) {
+        if (pickedFile.size === 0) {
+          showStatus('Tệp bạn chọn bị rỗng (0 byte), không thể tải lên.', true);
+          return;
+        }
+        const meta = buildFileMeta(pickedFile, id, category);
+        if (!meta) {
+          showStatus('Định dạng tệp không được hỗ trợ.', true);
+          return;
+        }
+        if (!GITHUB_ALLOWED_EXTS.has(meta.ext)) {
+          showStatus(`Tệp "${pickedFile.name}" là tệp nhị phân (${meta.format}). Theo kiến trúc mới, không lưu bản sao nhị phân trên GitHub — hãy chọn nơi lưu trữ "Google Drive".`, true);
+          return;
+        }
+        if (pickedFile.size > MAX_GITHUB_FILE_BYTES) {
+          showStatus('Tệp vượt quá 20 MB. Hãy chuyển sang lưu trên Google Drive.', true);
+          return;
+        }
+        format = meta.format;
+        url = meta.repoPath;
+        uploadedFilePath = meta.repoPath;
+        selectedGhFile = pickedFile;
+        selectedGhMeta = meta;
+        driveMeta = { fileName: pickedFile.name, mimeType: pickedFile.type || 'text/markdown', fileSize: pickedFile.size };
+      } else {
+        const ghPath = v('githubPath');
+        if (ghPath) {
+          const check = validateUrlInput(ghPath);
+          if (!check.ok) {
+            showStatus(check.error, true);
+            return;
+          }
+          url = check.value;
+        } else if (contentPath) {
+          url = contentPath;
+        } else {
+          url = '';
+        }
+        if (isEdit && existing.url !== url) revokeTemp(id);
       }
-      format = meta.format;
-      url = meta.repoPath;
-      uploadedFilePath = meta.repoPath;
-      selectedFileObj = file;
-      selectedFileMeta = meta;
     } else {
-      const ghPath = v('githubPath');
-      if (ghPath) {
-        const check = validateUrlInput(ghPath);
+      const extUrl = v('externalUrl');
+      if (extUrl) {
+        if (!/^https:\/\//i.test(extUrl)) {
+          showStatus('Liên kết ngoài phải bắt đầu bằng https://.', true);
+          return;
+        }
+        const check = validateUrlInput(extUrl);
         if (!check.ok) {
           showStatus(check.error, true);
           return;
         }
         url = check.value;
+        const gd = parseGoogleDrive(url);
+        if (gd?.id) driveMeta = { ...driveMeta, driveFileId: gd.id };
       } else if (contentPath) {
         url = contentPath;
       } else {
@@ -2367,52 +2838,39 @@ async function handleEditFormSubmit(publishNow = false) {
       }
       if (isEdit && existing.url !== url) revokeTemp(id);
     }
-  } else {
-    const extUrl = v('externalUrl');
-    if (extUrl) {
-      if (!/^https:\/\//i.test(extUrl)) {
-        showStatus('Liên kết ngoài phải bắt đầu bằng https://.', true);
-        return;
-      }
-      const check = validateUrlInput(extUrl);
-      if (!check.ok) {
-        showStatus(check.error, true);
-        return;
-      }
-      url = check.value;
-    } else if (contentPath) {
-      url = contentPath;
+
+    const updatedDoc = canonicalDoc({
+      id,
+      title,
+      author: v('author'),
+      category,
+      specialty,
+      year,
+      updated: v('updated') || todayStr(),
+      format: VALID_FORMATS.includes(format) ? format : 'PDF',
+      keywords: v('keywords').split(',').map(x => x.trim()).filter(Boolean),
+      summary: v('summary'),
+      source: v('source'),
+      url,
+      contentPath,
+      storage: detectStorage(url) !== 'none' ? detectStorage(url) : storageMode,
+      ...driveMeta,
+      demo: f.has('demo')
+    });
+
+    // Apply to in-memory catalog
+    if (isEdit) {
+      const idx = docs.findIndex(x => x.id === id);
+      docs[idx] = updatedDoc;
+      editingId = null;
+      $('#tabFormBtn').textContent = 'Thêm / Chỉnh sửa';
     } else {
-      url = '';
+      docs.push(updatedDoc);
     }
-    if (isEdit && existing.url !== url) revokeTemp(id);
-  }
+    linkCheckResults.delete(id);
 
-  const updatedDoc = canonicalDoc({
-    id,
-    title,
-    author: v('author'),
-    category,
-    specialty: v('specialty'),
-    year,
-    updated: v('updated') || todayStr(),
-    format: VALID_FORMATS.includes(format) ? format : 'PDF',
-    keywords: v('keywords').split(',').map(x => x.trim()).filter(Boolean),
-    summary: v('summary'),
-    source: v('source'),
-    url,
-    contentPath,
-    demo: f.has('demo')
-  });
-
-  const submitBtn = $('#submitBtn');
-  const pubBtn = $('#submitPublishBtn');
-  submitBtn.disabled = true;
-  pubBtn.disabled = true;
-
-  try {
-    // Path A: Local upload server (server.py)
-    if (localServerAvailable) {
+    // Path A: Local development server (server.py)
+    if (!draftOnly && localServerAvailable) {
       if (pendingArticleFile && pendingArticlePath) {
         showStatus(`Đang trích xuất nguyên văn "${pendingArticleFile.name}" → ${pendingArticlePath}…`);
         await localExtractArticle(pendingArticlePath, pendingArticleFile);
@@ -2422,33 +2880,25 @@ async function handleEditFormSubmit(publishNow = false) {
         await localUploadFile(pendingArticlePath, mdFile);
         temporaryArticles.delete(id);
       }
-      if (selectedFileObj && selectedFileMeta) {
-        showStatus(`Đang lưu tệp "${selectedFileObj.name}" vào ${selectedFileMeta.repoPath}…`);
-        await localUploadFile(selectedFileMeta.repoPath, selectedFileObj);
+      if (selectedGhFile && selectedGhMeta) {
+        await localUploadFile(selectedGhMeta.repoPath, selectedGhFile);
         revokeTemp(id);
       }
-      if (isEdit) {
-        const idx = docs.findIndex(x => x.id === id);
-        docs[idx] = updatedDoc;
-        editingId = null;
-        $('#tabFormBtn').textContent = 'Thêm / Chỉnh sửa';
-      } else {
-        docs.push(updatedDoc);
-      }
       await localSaveDocumentsJson();
-      linkCheckResults.delete(id);
+      selectedFormFile = null;
+      setFormSelectedFile(null);
       filters();
       render();
       switchTab('list');
       showStatus(
-        `✓ Đã ${isEdit ? 'lưu chỉnh sửa' : 'thêm tài liệu'} "${updatedDoc.title}"` +
-        (pendingArticlePath ? ` · Đã tạo trang đọc nguyên văn tại ${pendingArticlePath}` : '') +
-        (uploadedFilePath ? ` · Đã lưu ${uploadedFilePath}` : '') + '.'
+        `✓ Đã ${isEdit ? 'cập nhật' : 'lưu và công bố'} "${updatedDoc.title}" vào data/documents.json` +
+        (updatedDoc.driveFileId ? ` · Google Drive ID: ${updatedDoc.driveFileId}` : '') +
+        (uploadedFilePath ? ` · GitHub: ${uploadedFilePath}` : '') + '.'
       );
       return;
     }
 
-    // Path B: Static GitHub Pages / GitHub API
+    // Stage local Markdown/article previews if not yet pushed
     if (pendingArticleMarkdown && pendingArticlePath) {
       const mdName = pendingArticlePath.split('/').pop();
       const mdFile = new File([pendingArticleMarkdown], mdName, { type: 'text/markdown' });
@@ -2458,80 +2908,80 @@ async function handleEditFormSubmit(publishNow = false) {
         file: mdFile,
         markdown: pendingArticleMarkdown
       });
-      if (!publishNow && !ghAuth?.canPush) {
-        saveBlob(mdFile, mdName);
-      }
     }
-    if (selectedFileObj && selectedFileMeta) {
+    if (selectedGhFile && selectedGhMeta) {
       revokeTemp(id);
       temporary.set(id, {
-        url: URL.createObjectURL(selectedFileObj),
-        file: selectedFileObj,
-        name: selectedFileMeta.name,
-        repoPath: selectedFileMeta.repoPath
+        url: URL.createObjectURL(selectedGhFile),
+        file: selectedGhFile,
+        name: selectedGhMeta.name,
+        repoPath: selectedGhMeta.repoPath
       });
-      if (!publishNow && !ghAuth?.canPush) {
-        saveBlob(selectedFileObj, selectedFileMeta.name);
+    }
+
+    // Path B: Direct GitHub API Publish (only report published when BOTH file & JSON succeed!)
+    if (!draftOnly && ghAuth?.canPush) {
+      showStatus(`Đang đồng bộ metadata "${updatedDoc.title}" lên data/documents.json trên GitHub…`);
+      try {
+        if (pendingArticleMarkdown && pendingArticlePath) {
+          await ghPutFile(ghAuth.owner, ghAuth.repo, pendingArticlePath, ghAuth.branch, ghAuth.token, utf8ToBase64(pendingArticleMarkdown), `Add verbatim article ${pendingArticlePath}`);
+          temporaryArticles.delete(id);
+        }
+        if (selectedGhFile && selectedGhMeta) {
+          const b64 = await fileToBase64(selectedGhFile);
+          await ghPutFile(ghAuth.owner, ghAuth.repo, selectedGhMeta.repoPath, ghAuth.branch, ghAuth.token, b64, `Upload ${selectedGhMeta.repoPath}`);
+          revokeTemp(id);
+        }
+        const payload = JSON.stringify(buildDocumentsPayload(`https://github.com/${ghAuth.owner}/${ghAuth.repo}`), null, 2) + '\n';
+        await ghPutDocumentsJsonWithConflictCheck(payload, `${isEdit ? 'Update' : 'Add'} document: ${updatedDoc.title}`);
+
+        originalDocs = clone(docs.map(canonicalDoc));
+        baseSignature = JSON.stringify(originalDocs);
+        await clearDraftStorage();
+        selectedFormFile = null;
+        setFormSelectedFile(null);
+        filters();
+        render();
+        switchTab('list');
+        showStatus(
+          `✓ Đã công bố "${updatedDoc.title}" thành công! ` +
+          (updatedDoc.driveFileId ? `File đã lưu trên Google Drive (${updatedDoc.driveFolderPath || 'Drive'}) và ` : '') +
+          'metadata đã được ghi vào data/documents.json trên GitHub (không bị mất khi tải lại trang).'
+        );
+        return;
+      } catch (syncErr) {
+        await saveDraft();
+        filters();
+        render();
+        showStatus(
+          `⚠ ${updatedDoc.driveFileId ? 'File đã tải lên Google Drive thành công, nhưng ' : ''}chưa đồng bộ được data/documents.json lên GitHub (${syncErr.message}). Bản nháp đã được lưu an toàn trong IndexedDB để đồng bộ lại ở tab Drive & GitHub.`,
+          true
+        );
+        return;
       }
     }
 
-    if (isEdit) {
-      const idx = docs.findIndex(x => x.id === id);
-      docs[idx] = updatedDoc;
-      editingId = null;
-      $('#tabFormBtn').textContent = 'Thêm / Chỉnh sửa';
-    } else {
-      docs.push(updatedDoc);
-    }
-
-    linkCheckResults.delete(id);
-
-    if (publishNow && ghAuth?.canPush) {
-      showStatus(`Đang tải "${updatedDoc.title}" trực tiếp lên GitHub…`);
-      if (pendingArticleMarkdown && pendingArticlePath) {
-        await ghPutFile(ghAuth.owner, ghAuth.repo, pendingArticlePath, ghAuth.branch, ghAuth.token, utf8ToBase64(pendingArticleMarkdown), `Add verbatim article ${pendingArticlePath}`);
-        temporaryArticles.delete(id);
-      }
-      if (selectedFileObj && selectedFileMeta) {
-        const b64 = await fileToBase64(selectedFileObj);
-        await ghPutFile(ghAuth.owner, ghAuth.repo, selectedFileMeta.repoPath, ghAuth.branch, ghAuth.token, b64, `Upload ${selectedFileMeta.repoPath}`);
-        revokeTemp(id);
-      }
-      const payload = JSON.stringify({
-        repository: repository || `https://github.com/${ghAuth.owner}/${ghAuth.repo}`,
-        driveFolder: driveFolder || DEFAULT_DRIVE_FOLDER,
-        documents: docs.map(canonicalDoc)
-      }, null, 2) + '\n';
-      await ghPutFile(
-        ghAuth.owner,
-        ghAuth.repo,
-        'data/documents.json',
-        ghAuth.branch,
-        ghAuth.token,
-        utf8ToBase64(payload),
-        `${isEdit ? 'Update' : 'Add'} document: ${updatedDoc.title}`
-      );
-      originalDocs = clone(docs.map(canonicalDoc));
-      baseSignature = JSON.stringify(originalDocs);
-      clearDraftStorage();
-      filters();
-      render();
-      switchTab('list');
-      showStatus(`✓ Đã ${isEdit ? 'cập nhật' : 'tải lên'} "${updatedDoc.title}" trực tiếp lên GitHub thành công!`);
-      return;
-    }
-
-    saveDraft();
+    // Path C: Draft-only or GitHub not yet connected -> save safely to IndexedDB
+    await saveDraft();
+    selectedFormFile = null;
+    setFormSelectedFile(null);
     filters();
     render();
     switchTab('list');
-    const sLabel = storageInfo(detectStorage(updatedDoc)).label;
-    showStatus(`Đã ${isEdit ? 'lưu chỉnh sửa cho' : 'thêm'} "${updatedDoc.title}" (${sLabel}).${pendingArticlePath ? ` Đã tạo bản nháp toàn văn ${pendingArticlePath}.` : ''}`);
+    showStatus(
+      draftOnly
+        ? `Đã lưu bản nháp "${updatedDoc.title}" vào IndexedDB (không mất khi tải lại trang). Vào tab "Drive & GitHub" để công bố lên GitHub.`
+        : `⚠ Chưa kết nối GitHub để công bố: "${updatedDoc.title}"${updatedDoc.driveFileId ? ' (file đã lên Google Drive)' : ''} đã được lưu bản nháp an toàn trong IndexedDB. Hãy xác thực GitHub ở tab "Drive & GitHub" để đồng bộ vĩnh viễn vào data/documents.json.`
+    );
   } catch (err) {
-    showStatus(`Không thể lưu tài liệu: ${err.message}`, true);
+    if (lastFailedUploadTask) {
+      setUploadProgress(0, 'Tải lên Google Drive thất bại', err.message, true);
+    }
+    await saveDraft();
+    showStatus(`Lỗi xử lý tài liệu: ${err.message}`, true);
   } finally {
     submitBtn.disabled = false;
-    pubBtn.disabled = false;
+    if (draftBtn) draftBtn.disabled = false;
   }
 }
 
@@ -2540,7 +2990,7 @@ $('#editform').onsubmit = e => {
   handleEditFormSubmit(false);
 };
 
-$('#submitPublishBtn').onclick = () => handleEditFormSubmit(true);
+$('#saveDraftOnlyBtn').onclick = () => handleEditFormSubmit(true);
 
 // Replace Form Events
 $('#replaceTarget').addEventListener('change', updateReplacePreview);
@@ -2548,17 +2998,24 @@ $('#replaceform').querySelectorAll('input[name="replaceMode"]').forEach(r => {
   r.addEventListener('change', toggleReplaceModeUI);
 });
 
+$('#replaceDriveFileInput').addEventListener('change', e => {
+  const file = e.target.files?.[0];
+  $('#replaceDriveFilePreview').textContent = file
+    ? `Đã chọn: ${file.name} (${formatBytes(file.size) || file.size + ' B'}) · Sẽ tải lên Google Drive bằng Resumable Upload.`
+    : 'Hỗ trợ resumable upload cho file dung lượng lớn.';
+});
+
 $('#replaceFileInput').addEventListener('change', e => {
   const file = e.target.files?.[0];
   const id = $('#replaceTarget').value;
   const doc = docs.find(x => x.id === id);
   if (!file) {
-    $('#replaceFilePreview').textContent = 'Định dạng và đường dẫn đích trên GitHub sẽ được cập nhật tự động theo tệp đã chọn.';
+    $('#replaceFilePreview').textContent = 'Lưu tại articles/ hoặc calculators/ trên GitHub.';
     return;
   }
   const meta = buildFileMeta(file, id, doc?.category || '');
-  if (!meta) {
-    $('#replaceFilePreview').textContent = 'Định dạng tệp không hỗ trợ.';
+  if (!meta || !GITHUB_ALLOWED_EXTS.has(meta.ext)) {
+    $('#replaceFilePreview').textContent = 'Chỉ hỗ trợ Markdown/công cụ nhỏ trên GitHub. Với PDF/Word/PPT/Excel/Video hãy chọn tab Google Drive.';
     return;
   }
   $('#replaceFilePreview').textContent = `Sẽ lưu trên GitHub với định dạng ${meta.format} tại đường dẫn ${meta.repoPath}.`;
@@ -2576,88 +3033,129 @@ $('#replaceform').onsubmit = async e => {
   }
 
   const doc = docs[idx];
-  const oldUrl = doc.url;
-  const mode = String(f.get('replaceMode') || 'file');
+  const mode = String(f.get('replaceMode') || 'gdrive_upload');
   let newUrl = '';
   let newFormat = doc.format;
+  let newDriveMeta = {};
   let uploadedPath = '';
   let selectedFileObj = null;
   let selectedFileMeta = null;
 
-  if (mode === 'gdrive') {
-    const gUrl = String(f.get('gdriveUrl') || '').trim();
-    const gd = parseGoogleDrive(gUrl);
-    if (!gUrl || !gd || gd.invalid) {
-      showStatus('Vui lòng nhập liên kết chia sẻ Google Drive hợp lệ (dạng https://drive.google.com/file/d/FILE_ID/view).', true);
-      return;
-    }
-    newUrl = gUrl;
-    newFormat = String(f.get('gdriveFormat') || doc.format);
-    revokeTemp(doc.id);
-  } else if (mode === 'file') {
-    const file = $('#replaceFileInput').files?.[0] || null;
-    if (!file) {
-      showStatus('Vui lòng chọn tệp phiên bản mới từ máy.', true);
-      return;
-    }
-    if (file.size === 0) {
-      showStatus('Tệp bạn chọn bị rỗng (0 byte), không thể tải lên.', true);
-      return;
-    }
-    const meta = buildFileMeta(file, doc.id, doc.category);
-    if (!meta) {
-      showStatus('Định dạng tệp không được hỗ trợ.', true);
-      return;
-    }
-    if (!localServerAvailable && file.size > MAX_GITHUB_FILE_BYTES) {
-      showStatus('Tệp vượt quá 20 MB. Hãy tải lên Google Drive rồi chọn chế độ thay thế bằng đường dẫn Google Drive.', true);
-      return;
-    }
-    newUrl = meta.repoPath;
-    newFormat = meta.format;
-    uploadedPath = meta.repoPath;
-    selectedFileObj = file;
-    selectedFileMeta = meta;
-  } else {
-    const rawUrl = String(f.get('url') || '').trim();
-    if (!rawUrl || !/^https:\/\//i.test(rawUrl)) {
-      showStatus('Vui lòng nhập liên kết HTTPS hợp lệ (bắt đầu bằng https://).', true);
-      return;
-    }
-    const check = validateUrlInput(rawUrl);
-    if (!check.ok) {
-      showStatus(check.error, true);
-      return;
-    }
-    newUrl = check.value;
-    newFormat = String(f.get('format') || doc.format);
-    revokeTemp(doc.id);
-  }
-
-  const nextSource = String(f.get('source') || '').trim();
-  const touchDate = f.has('touchDate');
-  const nextDoc = canonicalDoc({
-    ...doc,
-    url: newUrl,
-    format: VALID_FORMATS.includes(newFormat) ? newFormat : doc.format,
-    source: nextSource,
-    updated: touchDate ? todayStr() : doc.updated
-  });
+  const repBtn = $('#replaceSubmitBtn');
+  repBtn.disabled = true;
 
   try {
+    if (mode === 'gdrive_upload') {
+      const file = $('#replaceDriveFileInput').files?.[0] || null;
+      if (!file) {
+        showStatus('Vui lòng chọn tệp phiên bản mới để tải lên Google Drive.', true);
+        return;
+      }
+      if (file.size === 0) {
+        showStatus('Tệp bạn chọn bị rỗng (0 byte).', true);
+        return;
+      }
+      if (!window.OncologyDrive?.isConnected()) {
+        showStatus('Chưa kết nối Google Drive. Hãy vào tab "Drive & GitHub" để kết nối trước khi tải phiên bản mới.', true);
+        return;
+      }
+      const shareMode = String(f.get('replaceShareMode') || doc.shareMode || 'private');
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      if (EXT_MAP[ext]) newFormat = EXT_MAP[ext];
+
+      const pBox = $('#replaceProgressBox');
+      pBox.hidden = false;
+      $('#replaceProgressLabel').textContent = 'Đang chuẩn bị thư mục Google Drive…';
+      $('#replaceProgressPct').textContent = '5%';
+      $('#replaceProgressFill').style.width = '5%';
+
+      const rootId = extractDriveFolderId($('#driveRootInput')?.value || driveRootFolderId) || DEFAULT_DRIVE_ROOT_ID;
+      const folderInfo = await window.OncologyDrive.ensureCategoryFolder({
+        rootFolderId: rootId,
+        category: doc.category,
+        specialty: doc.specialty
+      });
+
+      const upRes = await window.OncologyDrive.resumableUpload({
+        file,
+        folderId: folderInfo.folderId,
+        shareMode,
+        onProgress: ({ percent }) => {
+          $('#replaceProgressLabel').textContent = `Đang tải phiên bản mới lên Drive (${percent}%)…`;
+          $('#replaceProgressPct').textContent = `${percent}%`;
+          $('#replaceProgressFill').style.width = `${percent}%`;
+        }
+      });
+
+      newUrl = upRes.url;
+      newDriveMeta = {
+        storage: 'gdrive',
+        driveFileId: upRes.driveFileId,
+        fileName: upRes.fileName,
+        mimeType: upRes.mimeType,
+        fileSize: upRes.fileSize,
+        driveFolderPath: folderInfo.folderPath,
+        shareMode
+      };
+      revokeTemp(doc.id);
+    } else if (mode === 'gdrive') {
+      const gUrl = String(f.get('gdriveUrl') || '').trim();
+      const gd = parseGoogleDrive(gUrl);
+      if (!gUrl || !gd || gd.invalid) {
+        showStatus('Vui lòng nhập liên kết chia sẻ Google Drive hợp lệ (dạng https://drive.google.com/file/d/FILE_ID/view).', true);
+        return;
+      }
+      newUrl = gUrl;
+      newFormat = String(f.get('gdriveFormat') || doc.format);
+      newDriveMeta = { storage: 'gdrive', driveFileId: gd.id || '' };
+      revokeTemp(doc.id);
+    } else {
+      const file = $('#replaceFileInput').files?.[0] || null;
+      if (!file) {
+        showStatus('Vui lòng chọn tệp Markdown / công cụ mới từ máy.', true);
+        return;
+      }
+      if (file.size === 0) {
+        showStatus('Tệp bạn chọn bị rỗng (0 byte), không thể tải lên.', true);
+        return;
+      }
+      const meta = buildFileMeta(file, doc.id, doc.category);
+      if (!meta || !GITHUB_ALLOWED_EXTS.has(meta.ext)) {
+        showStatus('Chỉ lưu tệp Markdown (.md), .txt, .html, .json, .csv trên GitHub. Hãy chọn "Tải tệp mới lên Google Drive" cho PDF/Word/PPT/Excel/Video.', true);
+        return;
+      }
+      newUrl = meta.repoPath;
+      newFormat = meta.format;
+      uploadedPath = meta.repoPath;
+      selectedFileObj = file;
+      selectedFileMeta = meta;
+      newDriveMeta = { storage: 'github', fileName: file.name, mimeType: file.type || 'text/markdown', fileSize: file.size };
+    }
+
+    const nextSource = String(f.get('source') || '').trim();
+    const touchDate = f.has('touchDate');
+    const nextDoc = canonicalDoc({
+      ...doc,
+      ...newDriveMeta,
+      url: newUrl,
+      format: VALID_FORMATS.includes(newFormat) ? newFormat : doc.format,
+      source: nextSource,
+      updated: touchDate ? todayStr() : doc.updated
+    });
+
+    docs[idx] = nextDoc;
+    linkCheckResults.delete(doc.id);
+
     if (localServerAvailable) {
       if (selectedFileObj && selectedFileMeta) {
-        showStatus(`Đang lưu tệp thay thế vào ${selectedFileMeta.repoPath}…`);
         await localUploadFile(selectedFileMeta.repoPath, selectedFileObj);
         revokeTemp(doc.id);
       }
-      docs[idx] = nextDoc;
-      linkCheckResults.delete(doc.id);
       await localSaveDocumentsJson();
       filters();
       render();
       switchTab('list');
-      showStatus(`✓ Đã thay thế tài liệu "${doc.title}" trực tiếp vào Oncology-library${uploadedPath ? ` (${uploadedPath})` : ''}.`);
+      showStatus(`✓ Đã thay thế tài liệu "${doc.title}" và lưu trực tiếp vào data/documents.json.`);
       return;
     }
 
@@ -2669,32 +3167,374 @@ $('#replaceform').onsubmit = async e => {
         name: selectedFileMeta.name,
         repoPath: selectedFileMeta.repoPath
       });
-      if (!ghAuth?.canPush) {
-        saveBlob(selectedFileObj, selectedFileMeta.name);
-      }
     }
 
-    docs[idx] = nextDoc;
-    linkCheckResults.delete(doc.id);
-    saveDraft();
+    if (ghAuth?.canPush) {
+      if (selectedFileObj && selectedFileMeta) {
+        const b64 = await fileToBase64(selectedFileObj);
+        await ghPutFile(ghAuth.owner, ghAuth.repo, selectedFileMeta.repoPath, ghAuth.branch, ghAuth.token, b64, `Replace ${selectedFileMeta.repoPath}`);
+        revokeTemp(doc.id);
+      }
+      const payload = JSON.stringify(buildDocumentsPayload(`https://github.com/${ghAuth.owner}/${ghAuth.repo}`), null, 2) + '\n';
+      await ghPutDocumentsJsonWithConflictCheck(payload, `Replace document: ${doc.title}`);
+      originalDocs = clone(docs.map(canonicalDoc));
+      baseSignature = JSON.stringify(originalDocs);
+      await clearDraftStorage();
+      filters();
+      render();
+      switchTab('list');
+      showStatus(`✓ Đã thay thế "${doc.title}" và đồng bộ data/documents.json lên GitHub thành công!`);
+      return;
+    }
+
+    await saveDraft();
     filters();
     render();
     switchTab('list');
-
-    const sLabel = storageInfo(detectStorage(docs[idx])).label;
-    const oldNote = oldUrl && !/^https?:\/\//i.test(oldUrl) && oldUrl !== newUrl
-      ? ` Tệp cũ trên GitHub (${oldUrl}) đã được ghi nhận trong tab GitHub & Đồng bộ.`
-      : '';
-    const newNote = uploadedPath
-      ? (ghAuth?.canPush
-        ? ` Tệp mới sẵn sàng đẩy trực tiếp lên ${uploadedPath} ở tab GitHub & Đồng bộ.`
-        : ` Tệp mới đã tải về máy để đưa vào ${uploadedPath}, hoặc kết nối GitHub ở tab GitHub & Đồng bộ để đẩy trực tiếp.`)
-      : '';
-    showStatus(`Đã thay thế tài liệu "${doc.title}" (${sLabel}) thành công.${newNote}${oldNote}`);
+    showStatus(`Đã thay thế "${doc.title}" và lưu bản nháp vào IndexedDB.${uploadedPath ? ` Tệp mới: ${uploadedPath}.` : ''} Đồng bộ lên GitHub ở tab Drive & GitHub để công bố.`);
   } catch (err) {
+    await saveDraft();
     showStatus(`Không thể thay thế tài liệu: ${err.message}`, true);
+  } finally {
+    repBtn.disabled = false;
   }
 };
+
+// --- Migration Tool (GitHub documents/ -> Google Drive) ---
+
+async function listGithubDirRecursive(owner, repo, dirPath, branch, token = '') {
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28'
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${encodeRepoPath(dirPath)}?ref=${encodeURIComponent(branch)}`, { headers });
+  if (!res.ok) return [];
+  const items = await res.json();
+  if (!Array.isArray(items)) return [];
+  const files = [];
+  for (const it of items) {
+    if (it.type === 'dir') {
+      const sub = await listGithubDirRecursive(owner, repo, it.path, branch, token);
+      files.push(...sub);
+    } else if (it.type === 'file') {
+      const ext = (it.name.split('.').pop() || '').toLowerCase();
+      if (!it.name.startsWith('.') && !GITHUB_ALLOWED_EXTS.has(ext)) {
+        files.push({
+          path: it.path,
+          name: it.name,
+          size: it.size || 0,
+          sha: it.sha || '',
+          downloadUrl: it.download_url || it.path,
+          ext,
+          format: EXT_MAP[ext] || 'PDF',
+          migrated: false,
+          verified: false,
+          driveFileId: '',
+          driveUrl: '',
+          driveFolderPath: '',
+          deletedFromGithub: false
+        });
+      }
+    }
+  }
+  return files;
+}
+
+async function scanGithubBinaryFiles() {
+  const btn = $('#scanMigrationBtn');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Đang kiểm kê…';
+  }
+  setFieldCheck('#migrationStatus', '', 'Đang kiểm kê các tệp nhị phân trong documents/ trên GitHub và data/documents.json…');
+
+  try {
+    const found = new Map();
+    const parsedRepo = parseGithubRepoUrl(repository || defaultRepoUrl());
+    const owner = ghAuth?.owner || parsedRepo?.owner || 'DrTun-ng';
+    const repo = ghAuth?.repo || parsedRepo?.repo || 'Oncology-library';
+    const branch = ghAuth?.branch || $('#ghBranchInput')?.value.trim() || 'main';
+
+    // 1. Check via local server if available
+    if (localServerAvailable) {
+      try {
+        const lr = await fetch('/api/local-list-documents', { cache: 'no-store' });
+        if (lr.ok) {
+          const ldata = await lr.json();
+          for (const it of (ldata.files || [])) {
+            if (it.name.startsWith('.')) continue;
+            const normKey = it.path.normalize('NFC');
+            found.set(normKey, {
+              path: it.path,
+              name: it.name,
+              size: it.size || 0,
+              sha: '',
+              downloadUrl: it.path,
+              ext: (it.name.split('.').pop() || '').toLowerCase(),
+              format: EXT_MAP[(it.name.split('.').pop() || '').toLowerCase()] || 'PDF',
+              migrated: false,
+              verified: false,
+              driveFileId: '',
+              driveUrl: '',
+              driveFolderPath: '',
+              deletedFromGithub: false
+            });
+          }
+        }
+      } catch {}
+    }
+
+    // 2. Query GitHub Contents API for documents/
+    try {
+      const ghFiles = await listGithubDirRecursive(owner, repo, 'documents', branch, ghAuth?.token || '');
+      for (const f of ghFiles) {
+        const normKey = f.path.normalize('NFC');
+        if (!found.has(normKey)) found.set(normKey, f);
+        else {
+          found.get(normKey).sha = f.sha;
+          found.get(normKey).path = f.path;
+        }
+      }
+    } catch {}
+
+    // 3. Also include any binary local URLs currently referenced in docs
+    for (const d of docs) {
+      if (d.url && !/^https?:\/\//i.test(d.url)) {
+        const ext = (d.url.split('.').pop() || '').toLowerCase();
+        const normKey = d.url.normalize('NFC');
+        if (!GITHUB_ALLOWED_EXTS.has(ext) && !found.has(normKey)) {
+          const name = d.url.split('/').pop();
+          found.set(normKey, {
+            path: d.url,
+            name,
+            size: d.fileSize || 0,
+            sha: '',
+            downloadUrl: d.url,
+            ext,
+            format: d.format || EXT_MAP[ext] || 'PDF',
+            linkedDocId: d.id,
+            migrated: false,
+            verified: false,
+            driveFileId: '',
+            driveUrl: '',
+            driveFolderPath: '',
+            deletedFromGithub: false
+          });
+        }
+      }
+    }
+
+    migrationItems = [...found.values()];
+    if (migrationItems.length === 0) {
+      setFieldCheck('#migrationStatus', 'ok', '✓ Không phát hiện tệp nhị phân nào còn lưu trong documents/ trên GitHub.');
+    } else {
+      setFieldCheck('#migrationStatus', 'warn', `Phát hiện ${migrationItems.length} tệp nhị phân hiện đang nằm trong documents/ trên GitHub. Hãy kết nối Google Drive rồi chuyển từng tệp; bản gốc trên GitHub sẽ KHÔNG bị xóa cho đến khi bạn xác nhận sau khi kiểm tra thành công.`);
+    }
+    renderMigrationList();
+  } catch (err) {
+    setFieldCheck('#migrationStatus', 'error', `Lỗi kiểm kê: ${err.message}`);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🔍 Kiểm kê tệp trên GitHub';
+    }
+  }
+}
+
+function renderMigrationList() {
+  const list = $('#migrationList');
+  if (!list) return;
+  list.replaceChildren();
+
+  if (!migrationItems.length) {
+    list.append(el('div', 'Nhấn "🔍 Kiểm kê tệp trên GitHub" để quét các tệp nhị phân trong thư mục documents/.', 'empty'));
+    return;
+  }
+
+  for (const item of migrationItems) {
+    const row = el('div', undefined, 'admin-row');
+    const main = el('div', undefined, 'admin-row-main');
+
+    const chips = el('div', undefined, 'chips');
+    chips.append(
+      el('span', item.format, 'chip'),
+      el('span', item.size ? formatBytes(item.size) : 'Không rõ dung lượng', 'chip')
+    );
+    if (item.deletedFromGithub) {
+      chips.append(el('span', '✓ Đã xóa bản gốc GitHub', 'chip chip-edited'));
+    } else if (item.verified) {
+      chips.append(el('span', '✓ Đã chuyển & xác minh trên Drive', 'chip chip-added'));
+    } else {
+      chips.append(el('span', 'Chưa chuyển', 'chip chip-github'));
+    }
+
+    const title = el('div', item.name, 'admin-row-title');
+    const pathInfo = el('div', `Đường dẫn GitHub: ${item.path}${item.driveFileId ? ` · Drive ID: ${item.driveFileId} (${item.driveFolderPath})` : ''}`, 'admin-row-url');
+
+    const controls = el('div', undefined, 'chips');
+    const catSel = el('select');
+    catSel.style.maxWidth = '190px';
+    for (const [cid, clbl] of cats.filter(c => c[0] !== 'home')) {
+      option(catSel, cid, clbl);
+    }
+    catSel.value = item.targetCategory || 'protocols';
+    catSel.onchange = () => { item.targetCategory = catSel.value; };
+
+    const shareSel = el('select');
+    shareSel.style.maxWidth = '190px';
+    option(shareSel, 'private', 'Riêng tư trên Drive');
+    option(shareSel, 'anyone_reader', 'Ai có link được xem');
+    shareSel.value = item.shareMode || 'private';
+    shareSel.onchange = () => { item.shareMode = shareSel.value; };
+
+    controls.append(catSel, shareSel);
+    main.append(chips, title, pathInfo, controls);
+
+    const actions = el('div', undefined, 'admin-row-actions');
+    const migrateBtn = el('button', item.verified ? '↻ Tải lại sang Drive' : '☁ Chuyển sang Drive', 'primary');
+    migrateBtn.type = 'button';
+    migrateBtn.onclick = () => migrateSingleItem(item);
+
+    const delOrigBtn = el('button', '✕ Xóa bản gốc GitHub', 'danger-ghost');
+    delOrigBtn.type = 'button';
+    delOrigBtn.disabled = !item.verified || item.deletedFromGithub;
+    delOrigBtn.onclick = () => deleteMigratedGithubOriginal(item);
+
+    actions.append(migrateBtn, delOrigBtn);
+    row.append(main, actions);
+    list.append(row);
+  }
+}
+
+async function migrateSingleItem(item) {
+  if (!window.OncologyDrive?.isConnected()) {
+    setFieldCheck('#migrationStatus', 'error', 'Hãy kết nối Google Drive ở tab "Drive & GitHub" trước khi di chuyển tệp.');
+    return;
+  }
+  setFieldCheck('#migrationStatus', '', `Đang tải "${item.name}" từ GitHub để chuyển sang Google Drive…`);
+  try {
+    const fetchUrl = safeURL(item.downloadUrl) || item.path;
+    const res = await fetch(fetchUrl, { cache: 'no-store' });
+    if (!res.ok) throw Error(`Không đọc được tệp nguồn (HTTP ${res.status})`);
+    const blob = await res.blob();
+    const file = new File([blob], item.name, { type: blob.type || 'application/octet-stream' });
+
+    const rootId = extractDriveFolderId($('#driveRootInput')?.value || driveRootFolderId) || DEFAULT_DRIVE_ROOT_ID;
+    const category = item.targetCategory || 'protocols';
+    const parts = item.path.split('/');
+    const specialty = parts.length >= 3 ? parts[1] : '';
+
+    const folderInfo = await window.OncologyDrive.ensureCategoryFolder({ rootFolderId: rootId, category, specialty });
+    const upRes = await window.OncologyDrive.resumableUpload({
+      file,
+      folderId: folderInfo.folderId,
+      shareMode: item.shareMode || 'private',
+      onProgress: ({ percent }) => {
+        setFieldCheck('#migrationStatus', '', `Đang chuyển "${item.name}" sang Google Drive (${percent}%)…`);
+      }
+    });
+
+    // Verify file exists and is not trashed on Drive
+    const verifiedMeta = await window.OncologyDrive.verifyFile(upRes.driveFileId);
+    if (!verifiedMeta || verifiedMeta.trashed) {
+      throw Error('Không xác minh được tệp sau khi tải lên Google Drive.');
+    }
+
+    item.migrated = true;
+    item.verified = true;
+    item.driveFileId = upRes.driveFileId;
+    item.driveUrl = upRes.url;
+    item.driveFolderPath = folderInfo.folderPath;
+
+    // Update existing document or create metadata entry in catalog
+    const existingDoc = docs.find(d => d.url === item.path || d.id === item.linkedDocId);
+    const stemTitle = item.name.replace(/\.[^.]+$/, '');
+    if (existingDoc) {
+      existingDoc.url = upRes.url;
+      existingDoc.storage = 'gdrive';
+      existingDoc.driveFileId = upRes.driveFileId;
+      existingDoc.fileName = upRes.fileName;
+      existingDoc.mimeType = upRes.mimeType;
+      existingDoc.fileSize = upRes.fileSize;
+      existingDoc.driveFolderPath = folderInfo.folderPath;
+      existingDoc.shareMode = item.shareMode || 'private';
+      existingDoc.updated = todayStr();
+    } else {
+      docs.push(canonicalDoc({
+        id: genId(),
+        title: stemTitle,
+        author: '',
+        category,
+        specialty,
+        year: new Date().getFullYear(),
+        updated: todayStr(),
+        format: item.format,
+        keywords: specialty ? [specialty] : [],
+        summary: '',
+        source: `Di chuyển từ ${item.path}`,
+        url: upRes.url,
+        storage: 'gdrive',
+        driveFileId: upRes.driveFileId,
+        fileName: upRes.fileName,
+        mimeType: upRes.mimeType,
+        fileSize: upRes.fileSize,
+        driveFolderPath: folderInfo.folderPath,
+        shareMode: item.shareMode || 'private',
+        demo: false
+      }));
+    }
+
+    if (localServerAvailable) {
+      await localSaveDocumentsJson();
+    } else if (ghAuth?.canPush) {
+      const payload = JSON.stringify(buildDocumentsPayload(`https://github.com/${ghAuth.owner}/${ghAuth.repo}`), null, 2) + '\n';
+      await ghPutDocumentsJsonWithConflictCheck(payload, `Migrate ${item.name} to Google Drive`);
+      originalDocs = clone(docs.map(canonicalDoc));
+      baseSignature = JSON.stringify(originalDocs);
+      await clearDraftStorage();
+    } else {
+      await saveDraft();
+    }
+
+    filters();
+    render();
+    renderMigrationList();
+    setFieldCheck('#migrationStatus', 'ok', `✓ Đã chuyển & xác minh "${item.name}" trên Google Drive (ID: ${upRes.driveFileId}). Kiểm tra lại trên website rồi mới bấm "Xóa bản gốc GitHub" nếu muốn dọn repo.`);
+  } catch (err) {
+    setFieldCheck('#migrationStatus', 'error', `Di chuyển "${item.name}" thất bại: ${err.message}`);
+  }
+}
+
+async function deleteMigratedGithubOriginal(item) {
+  if (!item.verified || !item.driveFileId) {
+    setFieldCheck('#migrationStatus', 'error', 'Không thể xóa bản gốc khi chưa xác minh tệp mới trên Google Drive.');
+    return;
+  }
+  if (!ghAuth?.canPush) {
+    setFieldCheck('#migrationStatus', 'error', 'Cần xác thực GitHub (Fine-grained PAT có quyền Contents: Read and write) ở tab "Drive & GitHub" để xóa bản gốc trên GitHub (không viết lại lịch sử Git).');
+    return;
+  }
+  const ok = await confirmAction({
+    title: 'Xác nhận xóa bản gốc trên GitHub',
+    message: `Xóa tệp gốc "${item.path}" khỏi nhánh ${ghAuth.branch} trên GitHub?`,
+    note: `Bản sao mới đã được xác minh trên Google Drive (ID: ${item.driveFileId}). Thao tác này tạo commit xóa bình thường và KHÔNG viết lại lịch sử Git.`,
+    okText: 'Xóa bản gốc trên GitHub',
+    danger: true
+  });
+  if (!ok) return;
+
+  try {
+    await ghDeleteFile(ghAuth.owner, ghAuth.repo, item.path, ghAuth.branch, ghAuth.token, `Remove migrated binary ${item.path} (now on Google Drive ${item.driveFileId})`);
+    item.deletedFromGithub = true;
+    renderMigrationList();
+    setFieldCheck('#migrationStatus', 'ok', `✓ Đã xóa bản gốc "${item.path}" trên GitHub bằng commit mới (giữ nguyên lịch sử Git).`);
+  } catch (err) {
+    setFieldCheck('#migrationStatus', 'error', `Không thể xóa bản gốc trên GitHub: ${err.message}`);
+  }
+}
+
+$('#scanMigrationBtn').onclick = scanGithubBinaryFiles;
 
 // Import JSON
 $('#importBtn').onclick = () => $('#importFile').click();
@@ -2727,12 +3567,14 @@ $('#importFile').addEventListener('change', async e => {
     linkCheckResults.clear();
     docs = imported;
     if (typeof parsed.repository === 'string') repository = parsed.repository;
+    if (typeof parsed.driveRootFolderId === 'string') driveRootFolderId = parsed.driveRootFolderId;
+    if (typeof parsed.googleClientId === 'string') googleClientId = parsed.googleClientId;
     editingId = null;
-    saveDraft();
+    await saveDraft();
     filters();
     render();
     switchTab('list');
-    showStatus(`Đã nhập ${imported.length} tài liệu từ "${file.name}".`);
+    showStatus(`Đã nhập ${imported.length} tài liệu từ "${file.name}" và lưu bản nháp vào IndexedDB.`);
   } catch (err) {
     showStatus(`Không thể nhập JSON: ${err.message}`, true);
   }
@@ -2741,7 +3583,7 @@ $('#importFile').addEventListener('change', async e => {
 // Initial Boot
 (async () => {
   try {
-    const r = await fetch('data/documents.json');
+    const r = await fetch('data/documents.json', { cache: 'no-store' });
     if (!r.ok) throw Error(r.status);
     const data = await r.json();
     if (!Array.isArray(data.documents)) throw Error('JSON không hợp lệ');
@@ -2751,23 +3593,36 @@ $('#importFile').addEventListener('change', async e => {
     docs = clone(originalDocs);
     repository = data.repository || '';
     driveFolder = data.driveFolder || DEFAULT_DRIVE_FOLDER;
+    driveRootFolderId = extractDriveFolderId(data.driveRootFolderId || driveFolder) || DEFAULT_DRIVE_ROOT_ID;
+    googleClientId = String(data.googleClientId || '').trim();
     ready = true;
     localServerAvailable = await detectLocalServer();
     syncDriveFolderLinks();
 
+    // Remove legacy localStorage draft key (drafts now live in IndexedDB)
+    try { localStorage.removeItem(LEGACY_DRAFT_KEY); } catch {}
+
+    // Restore unsynced draft from IndexedDB if matching current baseSignature
     try {
-      const savedRaw = localStorage.getItem(DRAFT_KEY);
-      if (savedRaw) {
-        const saved = JSON.parse(savedRaw);
+      if (window.OncologyDraftDB) {
+        const saved = await window.OncologyDraftDB.loadDraft();
         if (saved && saved.baseSignature === baseSignature && Array.isArray(saved.docs)) {
           docs = saved.docs.map(canonicalDoc);
-          if (typeof saved.repository === 'string') repository = saved.repository;
-        } else {
-          localStorage.removeItem(DRAFT_KEY);
+          if (typeof saved.repository === 'string' && saved.repository) repository = saved.repository;
+          if (typeof saved.driveRootFolderId === 'string' && saved.driveRootFolderId) driveRootFolderId = saved.driveRootFolderId;
+          if (typeof saved.googleClientId === 'string' && saved.googleClientId) googleClientId = saved.googleClientId;
+          idbDraftSavedAt = saved.savedAt || null;
+        } else if (saved) {
+          await window.OncologyDraftDB.clearAll();
         }
       }
     } catch {}
 
+    if ($('#driveRootInput')) $('#driveRootInput').value = driveRootFolderId;
+    if ($('#driveClientIdInput') && googleClientId) $('#driveClientIdInput').value = googleClientId;
+
+    updateDriveStatusUI();
+    updateIdbDraftUI();
     updateUploadTargetUI();
     filters();
     route();

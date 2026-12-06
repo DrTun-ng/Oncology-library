@@ -111,6 +111,16 @@ class OncologyHandler(SimpleHTTPRequestHandler):
         if self.path == '/api/local-status':
             self._send_json(200, {'ok': True, 'mode': 'local', 'root': ROOT.name, 'docxExtract': True})
             return
+        if self.path == '/api/local-list-documents':
+            docs_dir = ROOT / 'documents'
+            files = []
+            if docs_dir.is_dir():
+                for p in sorted(docs_dir.rglob('*')):
+                    if p.is_file() and not p.name.startswith('.'):
+                        rel = p.relative_to(ROOT).as_posix()
+                        files.append({'path': rel, 'name': p.name, 'size': p.stat().st_size})
+            self._send_json(200, {'ok': True, 'files': files})
+            return
         super().do_GET()
 
     def do_POST(self):
@@ -190,6 +200,8 @@ class OncologyHandler(SimpleHTTPRequestHandler):
                 docs = body.get('documents')
                 repo = str(body.get('repository', '') or '')
                 drive_folder = str(body.get('driveFolder', '') or '')
+                drive_root_id = str(body.get('driveRootFolderId', '') or '')
+                google_client_id = str(body.get('googleClientId', '') or '')
                 if not isinstance(docs, list):
                     self._send_json(400, {'ok': False, 'error': 'Trường documents phải là mảng.'})
                     return
@@ -208,6 +220,9 @@ class OncologyHandler(SimpleHTTPRequestHandler):
                 payload = {'repository': repo}
                 if drive_folder:
                     payload['driveFolder'] = drive_folder
+                if drive_root_id:
+                    payload['driveRootFolderId'] = drive_root_id
+                payload['googleClientId'] = google_client_id
                 payload['documents'] = docs
                 out = json.dumps(payload, ensure_ascii=False, indent=2) + '\n'
                 (ROOT / 'data' / 'documents.json').write_text(out, encoding='utf-8')
