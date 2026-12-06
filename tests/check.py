@@ -8,6 +8,15 @@ data = json.loads((root / 'data/documents.json').read_text(encoding='utf-8'))
 valid_categories = ['lectures', 'trials', 'guidelines', 'protocols', 'calculators', 'other']
 valid_formats = ['PDF', 'Word', 'PowerPoint', 'Excel', 'Video', 'Markdown', 'Link']
 
+if 'folders' in data:
+    assert isinstance(data['folders'], list), "folders must be a list"
+    folder_ids = set()
+    for fl in data['folders']:
+        assert fl.get('id') and fl['id'] not in folder_ids, f"Invalid or duplicate folder ID: {fl}"
+        folder_ids.add(fl['id'])
+        assert fl.get('name'), f"Folder missing name: {fl}"
+        assert fl.get('category') in valid_categories, f"Invalid folder category: {fl}"
+
 ids = set()
 for d in data['documents']:
     assert d['id'] not in ids, f"Duplicate ID: {d['id']}"

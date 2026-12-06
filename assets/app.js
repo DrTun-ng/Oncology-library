@@ -66,6 +66,10 @@ const el = (tag, text, cls) => {
 
 let docs = [];
 let originalDocs = [];
+let folders = [];
+let originalFolders = [];
+let activeFolderId = null;
+let movingDocId = null;
 let baseSignature = '';
 let ready = false;
 let page = 'home';
@@ -297,6 +301,32 @@ function extractDriveFolderId(raw) {
   return '';
 }
 
+function canonicalFolder(f) {
+  return {
+    id: String(f?.id || ''),
+    name: String(f?.name || '').trim(),
+    category: VALID_CATEGORIES.includes(f?.category) ? f.category : 'other',
+    icon: String(f?.icon || '📁').trim() || '📁'
+  };
+}
+
+function getFolderById(folderId) {
+  if (!folderId) return null;
+  return folders.find(f => f.id === folderId) || null;
+}
+
+function populateEditFolderSelect(category, selectedId = '') {
+  const sel = $('#editFolder');
+  if (!sel) return;
+  sel.replaceChildren();
+  option(sel, '', '— Không thuộc thư mục (gốc danh mục) —');
+  const catFolders = folders.filter(f => f.category === category);
+  for (const fl of catFolders) {
+    option(sel, fl.id, `${fl.icon} ${fl.name}`);
+  }
+  sel.value = catFolders.some(f => f.id === selectedId) ? selectedId : '';
+}
+
 function canonicalDoc(d) {
   const obj = {
     id: String(d.id || ''),
@@ -313,6 +343,8 @@ function canonicalDoc(d) {
     url: String(d.url || ''),
     demo: Boolean(d.demo)
   };
+  const folderId = String(d.folderId || '').trim();
+  if (folderId) obj.folderId = folderId;
   const cp = String(d.contentPath || '').trim();
   if (cp) obj.contentPath = cp;
   const st = String(d.storage || '').trim();
@@ -382,8 +414,9 @@ function computeChanges() {
     }
   }
 
-  const total = added.length + edited.length + replaced.length + deleted.length;
-  return { added, edited, replaced, deleted, obsoleteFiles, uploadFiles, total };
+  const foldersChanged = JSON.stringify(folders.map(canonicalFolder)) !== JSON.stringify(originalFolders.map(canonicalFolder));
+  const total = added.length + edited.length + replaced.length + deleted.length + (foldersChanged ? 1 : 0);
+  return { added, edited, replaced, deleted, obsoleteFiles, uploadFiles, foldersChanged, total };
 }
 
 function updateIdbDraftUI() {
@@ -413,6 +446,7 @@ async function saveDraft() {
         repository,
         driveRootFolderId,
         googleClientId,
+        folders: folders.map(canonicalFolder),
         docs: docs.map(canonicalDoc)
       });
     } else if (window.OncologyDraftDB) {
@@ -716,6 +750,7 @@ function buildDocumentsPayload(repoOverride = '') {
     driveFolder,
     driveRootFolderId: rootId,
     googleClientId: clientId,
+    folders: folders.map(canonicalFolder),
     documents: docs.map(canonicalDoc)
   };
 }
@@ -732,7 +767,8 @@ async function localSaveDocumentsJson() {
     throw Error(data.error || `Lỗi lưu data/documents.json (HTTP ${r.status})`);
   }
   originalDocs = clone(payload.documents);
-  baseSignature = JSON.stringify(originalDocs);
+  originalFolders = clone(payload.folders);
+  baseSignature = JSON.stringify({ docs: originalDocs, folders: originalFolders });
   await clearDraftStorage();
   return data;
 }
@@ -1066,7 +1102,8 @@ async function publishToGithub() {
     temporaryArticles.clear();
     deletedStack.length = 0;
     originalDocs = clone(docs.map(canonicalDoc));
-    baseSignature = JSON.stringify(originalDocs);
+    originalFolders = clone(folders.map(canonicalFolder));
+    baseSignature = JSON.stringify({ docs: originalDocs, folders: originalFolders });
     await clearDraftStorage();
 
     filters();
@@ -1099,6 +1136,7 @@ for (const [id, label, icon] of cats) {
   if (id !== 'home') {
     option($('#editcat'), id, label);
     option($('#adminCatFilter'), id, label);
+    if ($('#folderCatSelect')) option($('#folderCatSelect'), id, label);
   }
 }
 
@@ -1312,26 +1350,123 @@ function renderHomeGrid() {
 function render() {
   renderHomeGrid();
 
+  const currentFolder = activeFolderId ? getFolderById(activeFolderId) : null;
+  if (activeFolderId && (!currentFolder || currentFolder.category !== page)) {
+    activeFolderId = null;
+  }
+
+  const folderBar = $('#folderBar');
+  if (folderBar) {
+    if (page !== 'home' && activeFolderId && currentFolder) {
+      folderBar.hidden = false;
+      $('#folderBarTitle').textContent = `${currentFolder.icon} ${currentFolder.name}`;
+    } else {
+      folderBar.hidden = true;
+    }
+  }
+
+  const newFolderBtn = $('#newFolderBtn');
+  if (newFolderBtn) newFolderBtn.hidden = page === 'home' || Boolean(activeFolderId);
+
+  const catFolders = page !== 'home' ? folders.filter(f => f.category === page) : [];
+  const hasAnyFilter = countActiveFilters() > 0;
+
   const q = normalize($('#search').value).trim().split(/\s+/).filter(Boolean);
   const storageFilter = $('#storage').value;
   const filtered = docs
-    .filter(d =>
-      (page === 'home' || d.category === page) &&
-      q.every(w => normalize([d.title, d.author, d.specialty, d.summary, storageInfo(detectStorage(d)).label, ...(d.keywords || [])].join(' ')).includes(w)) &&
-      (!$('#type').value || d.format === $('#type').value) &&
-      (!storageFilter || detectStorage(d) === storageFilter) &&
-      (!$('#specialty').value || d.specialty === $('#specialty').value) &&
-      (!$('#year').value || String(d.year) === $('#year').value)
-    )
+    .filter(d => {
+      if (page !== 'home' && d.category !== page) return false;
+      if (activeFolderId) {
+        if (d.folderId !== activeFolderId) return false;
+      } else if (!hasAnyFilter && d.folderId && catFolders.some(f => f.id === d.folderId)) {
+        return false;
+      }
+      return (
+        q.every(w => normalize([d.title, d.author, d.specialty, d.summary, storageInfo(detectStorage(d)).label, ...(d.keywords || [])].join(' ')).includes(w)) &&
+        (!$('#type').value || d.format === $('#type').value) &&
+        (!storageFilter || detectStorage(d) === storageFilter) &&
+        (!$('#specialty').value || d.specialty === $('#specialty').value) &&
+        (!$('#year').value || String(d.year) === $('#year').value)
+      );
+    })
     .sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
 
-  $('#count').textContent = `${filtered.length} tài liệu phù hợp`;
+  const visibleFolders = (!activeFolderId && page !== 'home')
+    ? catFolders.filter(fl => q.every(w => normalize(fl.name).includes(w)))
+    : [];
+
+  const folderCountNote = visibleFolders.length ? `${visibleFolders.length} thư mục · ` : '';
+  $('#count').textContent = `${folderCountNote}${filtered.length} tài liệu phù hợp`;
   updateCatalogToolbarUI();
 
   const area = $('#items');
   area.replaceChildren();
-  if (!filtered.length) {
-    area.append(el('div', 'Chưa có tài liệu trong mục này. Mở mục Quản lý để bổ sung tài liệu.', 'empty'));
+
+  for (const fl of visibleFolders) {
+    const flCount = docs.filter(d => d.category === page && d.folderId === fl.id).length;
+    const enterFolder = () => {
+      activeFolderId = fl.id;
+      render();
+    };
+    if (viewMode === 'list') {
+      const row = el('article', undefined, 'folder-list-row');
+      row.onclick = enterFolder;
+      const left = el('div', undefined, 'doc-list-left');
+      left.append(el('div', fl.icon || '📁', 'folder-list-glyph'));
+      const info = el('div', undefined, 'doc-list-info');
+      info.append(
+        el('h3', fl.name, 'doc-list-title'),
+        el('div', `${flCount} tài liệu trong thư mục`, 'meta')
+      );
+      left.append(info);
+
+      const fActions = el('div', undefined, 'doc-list-actions');
+      const openBtn = el('button', 'Mở thư mục →', 'primary');
+      openBtn.type = 'button';
+      openBtn.onclick = e => { e.stopPropagation(); enterFolder(); };
+      const renBtn = el('button', '✎');
+      renBtn.type = 'button';
+      renBtn.title = 'Đổi tên thư mục';
+      renBtn.onclick = e => { e.stopPropagation(); openFolderDialog(fl); };
+      const delBtn = el('button', '✕', 'danger-ghost');
+      delBtn.type = 'button';
+      delBtn.title = 'Xóa thư mục';
+      delBtn.onclick = e => { e.stopPropagation(); requestDeleteFolder(fl.id); };
+      fActions.append(openBtn, renBtn, delBtn);
+
+      row.append(left, fActions);
+      area.append(row);
+    } else {
+      const card = el('article', undefined, 'folder-icon-card');
+      card.onclick = enterFolder;
+      const tile = el('div', undefined, 'folder-tile');
+      tile.append(
+        el('span', fl.icon || '📁', 'folder-tile-glyph'),
+        el('span', `${flCount} tài liệu`, 'folder-tile-count')
+      );
+      const body = el('div', undefined, 'folder-icon-body');
+      body.append(el('h3', fl.name, 'folder-icon-title'));
+      const fActions = el('div', undefined, 'actions');
+      const openBtn = el('button', 'Mở thư mục', 'primary');
+      openBtn.type = 'button';
+      openBtn.onclick = e => { e.stopPropagation(); enterFolder(); };
+      const renBtn = el('button', '✎');
+      renBtn.type = 'button';
+      renBtn.title = 'Đổi tên thư mục';
+      renBtn.onclick = e => { e.stopPropagation(); openFolderDialog(fl); };
+      const delBtn = el('button', '✕', 'danger-ghost');
+      delBtn.type = 'button';
+      delBtn.title = 'Xóa thư mục';
+      delBtn.onclick = e => { e.stopPropagation(); requestDeleteFolder(fl.id); };
+      fActions.append(openBtn, renBtn, delBtn);
+      body.append(fActions);
+      card.append(tile, body);
+      area.append(card);
+    }
+  }
+
+  if (!filtered.length && !visibleFolders.length) {
+    area.append(el('div', activeFolderId ? 'Thư mục này chưa có tài liệu nào. Bấm "＋ Thêm tài liệu vào đây" hoặc chuyển tài liệu vào thư mục này.' : 'Chưa có tài liệu trong mục này. Mở mục Quản lý để bổ sung tài liệu hoặc bấm "📁 ＋ Tạo thư mục".', 'empty'));
   }
 
   for (const d of filtered) {
@@ -1374,6 +1509,14 @@ function render() {
       }
     } else {
       actions.append(el('span', 'Chưa đính kèm', 'meta'));
+    }
+
+    if (catFolders.length > 0) {
+      const moveBtn = el('button', '📁');
+      moveBtn.type = 'button';
+      moveBtn.title = 'Chuyển tài liệu vào thư mục';
+      moveBtn.onclick = () => openMoveDocDialog(d.id);
+      actions.append(moveBtn);
     }
 
     if (adminMode) {
@@ -1506,7 +1649,9 @@ function route() {
     }
   }
 
-  page = cats.some(x => x[0] === hash) ? hash : 'home';
+  const nextPage = cats.some(x => x[0] === hash) ? hash : 'home';
+  if (nextPage !== page) activeFolderId = null;
+  page = nextPage;
   lastListPage = page;
   const isHome = page === 'home';
 
@@ -2058,7 +2203,9 @@ function openAddForm() {
   form.reset();
   form.elements.id.value = '';
   form.elements.updated.value = todayStr();
-  form.elements.category.value = page !== 'home' ? page : 'lectures';
+  const initCat = page !== 'home' ? page : 'lectures';
+  form.elements.category.value = initCat;
+  populateEditFolderSelect(initCat, activeFolderId || '');
   form.elements.clearAttachment.checked = false;
   form.elements.storageMode.value = 'gdrive';
   if (form.elements.shareMode) form.elements.shareMode.value = 'private';
@@ -2092,7 +2239,9 @@ function openEditForm(id) {
   form.elements.id.value = d.id;
   form.elements.title.value = d.title || '';
   form.elements.author.value = d.author || '';
-  form.elements.category.value = VALID_CATEGORIES.includes(d.category) ? d.category : 'other';
+  const editCat = VALID_CATEGORIES.includes(d.category) ? d.category : 'other';
+  form.elements.category.value = editCat;
+  populateEditFolderSelect(editCat, d.folderId || '');
   form.elements.specialty.value = d.specialty || '';
   form.elements.year.value = d.year ?? '';
   form.elements.updated.value = d.updated || todayStr();
@@ -2428,8 +2577,10 @@ async function discardAllChanges() {
   linkCheckResults.clear();
   $('#linkCheckSummary').hidden = true;
   docs = clone(originalDocs);
+  folders = clone(originalFolders);
+  activeFolderId = null;
   editingId = null;
-  clearDraftStorage();
+  await clearDraftStorage();
   filters();
   render();
   if ($('#editor').open) {
@@ -2611,7 +2762,211 @@ $('#editform').querySelectorAll('input[name="storageMode"]').forEach(r => {
   r.addEventListener('change', toggleFormStorageUI);
 });
 $('#editFormat').addEventListener('change', updateStorageRecommendation);
-$('#editcat').addEventListener('change', updateStorageRecommendation);
+$('#editcat').addEventListener('change', () => {
+  updateStorageRecommendation();
+  populateEditFolderSelect($('#editcat').value, $('#editFolder')?.value || '');
+});
+
+// --- Topic Folders Management ---
+
+async function persistCatalogChange(commitMsg) {
+  if (localServerAvailable) {
+    await localSaveDocumentsJson();
+    return 'local';
+  }
+  if (ghAuth?.canPush) {
+    const payload = JSON.stringify(buildDocumentsPayload(`https://github.com/${ghAuth.owner}/${ghAuth.repo}`), null, 2) + '\n';
+    await ghPutDocumentsJsonWithConflictCheck(payload, commitMsg);
+    originalDocs = clone(docs.map(canonicalDoc));
+    originalFolders = clone(folders.map(canonicalFolder));
+    baseSignature = JSON.stringify({ docs: originalDocs, folders: originalFolders });
+    await clearDraftStorage();
+    return 'github';
+  }
+  await saveDraft();
+  return 'draft';
+}
+
+let folderDialogCallback = null;
+
+function openFolderDialog(editFolder = null, presetCategory = '', onCreated = null) {
+  const dlg = $('#folderDialog');
+  const form = $('#folderForm');
+  if (!dlg || !form) return;
+  folderDialogCallback = onCreated;
+  form.reset();
+  if (editFolder) {
+    $('#folderDialogTitle').textContent = 'Đổi tên thư mục';
+    $('#folderSubmitBtn').textContent = 'Lưu thay đổi';
+    form.elements.folderId.value = editFolder.id;
+    form.elements.name.value = editFolder.name;
+    form.elements.category.value = editFolder.category;
+    form.elements.category.disabled = true;
+    form.elements.icon.value = editFolder.icon || '📁';
+  } else {
+    $('#folderDialogTitle').textContent = 'Tạo thư mục chủ đề mới';
+    $('#folderSubmitBtn').textContent = 'Tạo thư mục';
+    form.elements.folderId.value = '';
+    form.elements.category.disabled = false;
+    const cat = presetCategory || (page !== 'home' ? page : 'lectures');
+    form.elements.category.value = VALID_CATEGORIES.includes(cat) ? cat : 'lectures';
+    form.elements.icon.value = '📁';
+  }
+  dlg.showModal();
+  $('#folderNameInput').focus();
+}
+
+async function requestDeleteFolder(folderId) {
+  const fl = getFolderById(folderId);
+  if (!fl) return;
+  const inCount = docs.filter(d => d.folderId === fl.id).length;
+  const confirmed = await confirmAction({
+    title: 'Xác nhận xóa thư mục',
+    message: `Xóa thư mục "${fl.name}"?`,
+    note: inCount > 0
+      ? `Thư mục đang chứa ${inCount} tài liệu. Các tài liệu này sẽ KHÔNG bị xóa mà được đưa ra ngoài thư mục (gốc danh mục ${catLabel(fl.category)}).`
+      : 'Thư mục này hiện đang trống.',
+    okText: 'Xóa thư mục',
+    danger: true
+  });
+  if (!confirmed) return;
+
+  folders = folders.filter(f => f.id !== fl.id);
+  for (const d of docs) {
+    if (d.folderId === fl.id) delete d.folderId;
+  }
+  if (activeFolderId === fl.id) activeFolderId = null;
+
+  try {
+    await persistCatalogChange(`Remove folder: ${fl.name}`);
+  } catch (err) {
+    await saveDraft();
+    showStatus(`Đã xóa thư mục cục bộ nhưng lỗi đồng bộ: ${err.message}`, true);
+  }
+  populateEditFolderSelect($('#editcat')?.value || page, '');
+  render();
+}
+
+function openMoveDocDialog(docId) {
+  const d = docs.find(x => x.id === docId);
+  if (!d) return;
+  movingDocId = d.id;
+  const dlg = $('#moveDocDialog');
+  const sel = $('#moveDocSelect');
+  $('#moveDocTitle').textContent = `Tài liệu: "${d.title}" (${catLabel(d.category)})`;
+  sel.replaceChildren();
+  option(sel, '', '— Ngoài thư mục (gốc danh mục) —');
+  const catFolders = folders.filter(f => f.category === d.category);
+  for (const fl of catFolders) {
+    option(sel, fl.id, `${fl.icon} ${fl.name}`);
+  }
+  sel.value = d.folderId && catFolders.some(f => f.id === d.folderId) ? d.folderId : '';
+  dlg.showModal();
+}
+
+if ($('#newFolderBtn')) {
+  $('#newFolderBtn').onclick = () => openFolderDialog(null, page);
+}
+if ($('#formNewFolderBtn')) {
+  $('#formNewFolderBtn').onclick = () => {
+    const cat = $('#editcat').value;
+    openFolderDialog(null, cat, created => {
+      populateEditFolderSelect(cat, created.id);
+    });
+  };
+}
+if ($('#folderBackBtn')) {
+  $('#folderBackBtn').onclick = () => {
+    activeFolderId = null;
+    render();
+  };
+}
+if ($('#folderAddDocBtn')) {
+  $('#folderAddDocBtn').onclick = () => openAdminPanel('add');
+}
+if ($('#folderRenameBtn')) {
+  $('#folderRenameBtn').onclick = () => {
+    const fl = getFolderById(activeFolderId);
+    if (fl) openFolderDialog(fl);
+  };
+}
+if ($('#folderDeleteBtn')) {
+  $('#folderDeleteBtn').onclick = () => {
+    if (activeFolderId) requestDeleteFolder(activeFolderId);
+  };
+}
+if ($('#folderCancelBtn')) {
+  $('#folderCancelBtn').onclick = () => $('#folderDialog').close();
+}
+if ($('#moveDocCancelBtn')) {
+  $('#moveDocCancelBtn').onclick = () => $('#moveDocDialog').close();
+}
+
+if ($('#folderForm')) {
+  $('#folderForm').onsubmit = async e => {
+    e.preventDefault();
+    const form = e.target;
+    const name = String(form.elements.name.value || '').trim();
+    if (!name) {
+      form.elements.name.focus();
+      return;
+    }
+    const existingId = String(form.elements.folderId.value || '').trim();
+    const cat = form.elements.category.value || (page !== 'home' ? page : 'lectures');
+    const icon = form.elements.icon.value || '📁';
+
+    let savedFolder = null;
+    if (existingId) {
+      const fl = getFolderById(existingId);
+      if (fl) {
+        fl.name = name;
+        fl.icon = icon;
+        savedFolder = fl;
+      }
+    } else {
+      savedFolder = canonicalFolder({
+        id: 'fld-' + genId().slice(0, 12),
+        name,
+        category: cat,
+        icon
+      });
+      folders.push(savedFolder);
+    }
+
+    $('#folderDialog').close();
+    try {
+      await persistCatalogChange(`${existingId ? 'Rename' : 'Create'} folder: ${name}`);
+    } catch (err) {
+      await saveDraft();
+      showStatus(`Đã lưu thư mục vào bản nháp IndexedDB (${err.message}).`, true);
+    }
+    if (savedFolder && folderDialogCallback) {
+      const cb = folderDialogCallback;
+      folderDialogCallback = null;
+      cb(savedFolder);
+    }
+    render();
+  };
+}
+
+if ($('#moveDocForm')) {
+  $('#moveDocForm').onsubmit = async e => {
+    e.preventDefault();
+    const d = docs.find(x => x.id === movingDocId);
+    if (!d) return;
+    const nextFolderId = String($('#moveDocSelect').value || '').trim();
+    if (nextFolderId) d.folderId = nextFolderId;
+    else delete d.folderId;
+    $('#moveDocDialog').close();
+    try {
+      await persistCatalogChange(`Move document "${d.title}" to folder`);
+    } catch (err) {
+      await saveDraft();
+      showStatus(`Đã chuyển thư mục trong bản nháp IndexedDB (${err.message}).`, true);
+    }
+    render();
+  };
+}
 
 // Drag & Drop + File Picker for Add/Edit Form
 const formDropzone = $('#formDropzone');
@@ -2977,6 +3332,7 @@ async function handleEditFormSubmit(draftOnly = false) {
       source: v('source'),
       url,
       contentPath,
+      folderId: v('folderId'),
       storage: detectStorage(url) !== 'none' ? detectStorage(url) : storageMode,
       ...driveMeta,
       demo: f.has('demo')
@@ -3060,7 +3416,8 @@ async function handleEditFormSubmit(draftOnly = false) {
         await ghPutDocumentsJsonWithConflictCheck(payload, `${isEdit ? 'Update' : 'Add'} document: ${updatedDoc.title}`);
 
         originalDocs = clone(docs.map(canonicalDoc));
-        baseSignature = JSON.stringify(originalDocs);
+        originalFolders = clone(folders.map(canonicalFolder));
+        baseSignature = JSON.stringify({ docs: originalDocs, folders: originalFolders });
         await clearDraftStorage();
         selectedFormFile = null;
         setFormSelectedFile(null);
@@ -3690,6 +4047,7 @@ $('#importFile').addEventListener('change', async e => {
     deletedStack.length = 0;
     linkCheckResults.clear();
     docs = imported;
+    if (Array.isArray(parsed.folders)) folders = parsed.folders.map(canonicalFolder);
     if (typeof parsed.repository === 'string') repository = parsed.repository;
     if (typeof parsed.driveRootFolderId === 'string') driveRootFolderId = parsed.driveRootFolderId;
     if (typeof parsed.googleClientId === 'string') googleClientId = parsed.googleClientId;
@@ -3713,8 +4071,10 @@ $('#importFile').addEventListener('change', async e => {
     if (!Array.isArray(data.documents)) throw Error('JSON không hợp lệ');
 
     originalDocs = data.documents.map(canonicalDoc);
-    baseSignature = JSON.stringify(originalDocs);
+    originalFolders = Array.isArray(data.folders) ? data.folders.map(canonicalFolder) : [];
+    baseSignature = JSON.stringify({ docs: originalDocs, folders: originalFolders });
     docs = clone(originalDocs);
+    folders = clone(originalFolders);
     repository = data.repository || '';
     driveFolder = data.driveFolder || DEFAULT_DRIVE_FOLDER;
     driveRootFolderId = extractDriveFolderId(data.driveRootFolderId || driveFolder) || DEFAULT_DRIVE_ROOT_ID;
@@ -3732,6 +4092,7 @@ $('#importFile').addEventListener('change', async e => {
         const saved = await window.OncologyDraftDB.loadDraft();
         if (saved && saved.baseSignature === baseSignature && Array.isArray(saved.docs)) {
           docs = saved.docs.map(canonicalDoc);
+          if (Array.isArray(saved.folders)) folders = saved.folders.map(canonicalFolder);
           if (typeof saved.repository === 'string' && saved.repository) repository = saved.repository;
           if (typeof saved.driveRootFolderId === 'string' && saved.driveRootFolderId) driveRootFolderId = saved.driveRootFolderId;
           if (typeof saved.googleClientId === 'string' && saved.googleClientId) googleClientId = saved.googleClientId;

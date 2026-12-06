@@ -223,6 +223,9 @@ class OncologyHandler(SimpleHTTPRequestHandler):
                 if drive_root_id:
                     payload['driveRootFolderId'] = drive_root_id
                 payload['googleClientId'] = google_client_id
+                folders = body.get('folders', [])
+                if isinstance(folders, list):
+                    payload['folders'] = folders
                 payload['documents'] = docs
                 out = json.dumps(payload, ensure_ascii=False, indent=2) + '\n'
                 (ROOT / 'data' / 'documents.json').write_text(out, encoding='utf-8')

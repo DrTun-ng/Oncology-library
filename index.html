@@ -92,11 +92,23 @@
           <p id="count" role="status"></p>
         </div>
         <div class="catalog-controls">
+          <button type="button" id="newFolderBtn" class="folder-create-btn" title="Tạo thư mục chủ đề mới trong mục này">📁 ＋ Tạo thư mục</button>
           <div class="view-switch" role="group" aria-label="Chế độ hiển thị tài liệu">
             <button type="button" id="viewListBtn" class="view-btn" data-view="list" aria-pressed="false" title="Hiển thị dạng danh sách">☰ List</button>
             <button type="button" id="viewIconBtn" class="view-btn active" data-view="icon" aria-pressed="true" title="Hiển thị dạng biểu tượng sách">⊞ Icon</button>
           </div>
           <button type="button" id="filterToggleBtn" class="filter-toggle-btn" aria-expanded="false" aria-controls="filtersPanel">🔍 Tìm kiếm &amp; lọc ▾</button>
+        </div>
+      </div>
+      <div id="folderBar" class="folder-bar" hidden>
+        <div class="folder-bar-left">
+          <button type="button" id="folderBackBtn">← Tất cả</button>
+          <span id="folderBarTitle" class="folder-bar-title"></span>
+        </div>
+        <div class="folder-bar-actions">
+          <button type="button" id="folderAddDocBtn" class="primary">＋ Thêm tài liệu vào đây</button>
+          <button type="button" id="folderRenameBtn">✎ Đổi tên</button>
+          <button type="button" id="folderDeleteBtn" class="danger-ghost">✕ Xóa thư mục</button>
         </div>
       </div>
       <div id="filtersPanel" class="filters-panel" hidden>
@@ -256,6 +268,12 @@
 
         <div class="formgrid">
           <label>Danh mục<select name="category" id="editcat"></select></label>
+          <label>Thư mục chủ đề (tùy chọn)
+            <div class="input-with-btn">
+              <select name="folderId" id="editFolder"></select>
+              <button type="button" id="formNewFolderBtn" title="Tạo thư mục mới cho danh mục này">＋ Thư mục</button>
+            </div>
+          </label>
           <label>Năm xuất bản<input name="year" type="number" min="1800" max="2100" placeholder="YYYY"></label>
           <label>Chuyên ngành (tự tạo thư mục con trên Drive)<input name="specialty" placeholder="VD: Ung thư phổi, Ung thư vú…"></label>
           <label>Tác giả / Tổ chức<input name="author" placeholder="VD: NCCN, ESMO, Bộ Y tế…"></label>
@@ -661,6 +679,61 @@
       <div id="migrationStatus" class="field-check" hidden></div>
       <div id="migrationList" class="admin-list"></div>
     </section>
+  </dialog>
+
+  <dialog id="folderDialog" class="confirm-dialog">
+    <div class="dialoghead">
+      <h2 id="folderDialogTitle">Tạo thư mục chủ đề</h2>
+      <button class="close" type="button" aria-label="Đóng">×</button>
+    </div>
+    <form id="folderForm" class="clean-doc-form" novalidate>
+      <input type="hidden" name="folderId">
+      <label>
+        Tên thư mục*
+        <input name="name" id="folderNameInput" required placeholder="VD: Ung thư đầu cổ, Ung thư phổi, Xạ trị…">
+      </label>
+      <div class="formgrid">
+        <label>
+          Thuộc danh mục
+          <select name="category" id="folderCatSelect"></select>
+        </label>
+        <label>
+          Biểu tượng thư mục
+          <select name="icon" id="folderIconSelect">
+            <option value="📁">📁 Thư mục chuẩn</option>
+            <option value="📂">📂 Thư mục mở</option>
+            <option value="🗂️">🗂️ Hồ sơ chủ đề</option>
+            <option value="🧬">🧬 Di truyền / Sinh học</option>
+            <option value="🫁">🫁 Phổi / Lồng ngực</option>
+            <option value="🧠">🧠 Đầu cổ / Thần kinh</option>
+            <option value="💊">💊 Nội khoa / Hóa trị</option>
+            <option value="☢️">☢️ Xạ trị</option>
+          </select>
+        </label>
+      </div>
+      <div class="form-actions">
+        <button type="submit" id="folderSubmitBtn" class="primary">Lưu thư mục</button>
+        <button type="button" id="folderCancelBtn">Hủy</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="moveDocDialog" class="confirm-dialog">
+    <div class="dialoghead">
+      <h2>Chuyển tài liệu vào thư mục</h2>
+      <button class="close" type="button" aria-label="Đóng">×</button>
+    </div>
+    <form id="moveDocForm" class="clean-doc-form" novalidate>
+      <p id="moveDocTitle" class="meta" style="margin:0"></p>
+      <label>
+        Chọn thư mục đích
+        <select id="moveDocSelect" name="folderId"></select>
+      </label>
+      <div class="form-actions">
+        <button type="submit" class="primary">Di chuyển</button>
+        <button type="button" id="moveDocCancelBtn">Hủy</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="confirmDialog" class="confirm-dialog">
