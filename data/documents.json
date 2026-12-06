@@ -13,9 +13,11 @@
       "year": 2025,
       "updated": "2026-12-06",
       "format": "PDF",
-      "keywords": [],
-      "summary": "",
-      "source": "",
+      "keywords": [
+        "H&N"
+      ],
+      "summary": "tệp nguyên văn",
+      "source": "Guideline",
       "url": "https://drive.google.com/file/d/1d0OtLbfA5huswHvn050WMlMm_EA0FmoM/view",
       "demo": false,
       "storage": "gdrive",
