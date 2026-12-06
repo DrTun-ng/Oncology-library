@@ -27,6 +27,25 @@
       "fileSize": 3276627,
       "driveFolderPath": "Oncology-Library / 03. Clinical Guidelines / Head and neck",
       "shareMode": "private"
+    },
+    {
+      "id": "f98ccc06-26dc-487e-9f13-c4cad121c31e",
+      "title": "Ung thư vòm",
+      "author": "Tự soạn",
+      "category": "other",
+      "specialty": "Head and neck",
+      "year": 2026,
+      "updated": "2026-12-06",
+      "format": "Markdown",
+      "keywords": [],
+      "summary": "",
+      "source": "",
+      "url": "articles/f98ccc06-26d-context.md",
+      "demo": false,
+      "storage": "github",
+      "fileName": "context.md",
+      "mimeType": "text/markdown",
+      "fileSize": 95840
     }
   ]
 }
