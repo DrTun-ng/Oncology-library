@@ -19,7 +19,15 @@ for d in data['documents']:
     if url and not url.startswith('https://'):
         assert (root / url).is_file(), f"Missing local file: {url}"
 
-required_files = ['index.html', 'assets/app.js', 'assets/calculators.js', 'assets/style.css', 'data/documents.json']
+required_files = [
+    'index.html',
+    'calculators.html',
+    'assets/app.js',
+    'assets/calculators.js',
+    'assets/style.css',
+    'assets/calculators.css',
+    'data/documents.json',
+]
 token_pattern = re.compile(r'\b(ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|ghs_[A-Za-z0-9]{20,})\b')
 
 for rel in required_files:

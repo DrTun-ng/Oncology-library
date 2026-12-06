@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Oncology-Cal – Sổ tay Tính toán Lâm sàng & HSTC</title>
+  <link rel="stylesheet" href="assets/calculators.css">
+  <script defer src="assets/calculators.js"></script>
+</head>
+<body class="dark">
+  <aside id="calSidebar" class="cal-sidebar" aria-label="Danh mục bệnh lý">
+    <div class="cal-brand-row">
+      <a class="cal-brand" href="#/hyponatremia">
+        <span class="cal-logo">🩺</span>
+        <span>
+          <strong>Oncology-Cal</strong>
+          <small>Sổ tay Lâm sàng &amp; HSTC</small>
+        </span>
+      </a>
+      <button id="calCloseMenu" class="cal-icon-btn cal-mobile-only" type="button" aria-label="Đóng danh mục">×</button>
+    </div>
+
+    <a class="cal-back-lib" href="index.html">← Quay lại Oncology-Library</a>
+
+    <div class="cal-search-wrap">
+      <input id="calSearch" type="search" placeholder="Tìm chủ đề: Na⁺, K⁺, SIADH, KCl…">
+    </div>
+
+    <div class="cal-sec-head">
+      <span>CHỦ ĐỀ ĐANG KÍCH HOẠT</span>
+      <span id="calTopicCount" class="cal-count-pill">4</span>
+    </div>
+
+    <nav id="calTopicList" class="cal-topic-list"></nav>
+
+    <div class="cal-sec-head cal-sec-expand">
+      <span>CẤU TRÚC MỞ RỘNG</span>
+    </div>
+    <div class="cal-expand-card">
+      <strong>＋ Sẵn sàng bổ sung bệnh mới</strong>
+      <p>Chỉ cần gửi tài liệu vào <code>documents/HSTC/</code> để tạo thêm phác đồ tương ứng:</p>
+      <div class="cal-upcoming-tags">
+        <span>Tăng Calci máu</span>
+        <span>Hạ Albumin máu</span>
+        <span>Huyết khối TM (CAT)</span>
+        <span>Ly giải khối u (TLS)</span>
+      </div>
+    </div>
+
+    <div class="cal-sidefoot">
+      <div class="cal-theme-row">
+        <span>Giao diện</span>
+        <button id="calThemeBtn" type="button" class="cal-theme-btn">☀ Chế độ sáng</button>
+      </div>
+      <p>Công cụ hỗ trợ tham khảo theo tài liệu HSTC nội bộ. Luôn đối chiếu diễn tiến lâm sàng và xét nghiệm thực tế của người bệnh.</p>
+    </div>
+  </aside>
+
+  <main class="cal-main-shell">
+    <div class="cal-mobile-bar">
+      <button id="calMenuBtn" type="button" class="cal-icon-btn" aria-label="Mở danh mục bệnh">☰</button>
+      <strong id="calMobileTitle">Oncology-Cal</strong>
+      <a href="index.html" class="cal-mobile-home">Thư viện</a>
+    </div>
+
+    <div id="calApp" class="cal-app"></div>
+  </main>
+</body>
+</html>

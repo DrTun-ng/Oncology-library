@@ -832,8 +832,12 @@ async function publishToGithub() {
 option($('#adminCatFilter'), '', 'Tất cả danh mục');
 for (const [id, label, icon] of cats) {
   const a = el('a', `${icon}   ${label}`, 'navbtn');
-  a.href = '#' + id;
-  a.dataset.page = id;
+  if (id === 'calculators') {
+    a.href = 'calculators.html#/hyponatremia';
+  } else {
+    a.href = '#' + id;
+    a.dataset.page = id;
+  }
   $('#nav').append(a);
   if (id !== 'home') {
     option($('#editcat'), id, label);
@@ -1044,27 +1048,15 @@ function render() {
 }
 
 function route() {
+  if (location.hash.slice(1) === 'calculators') {
+    location.replace('calculators.html#/hyponatremia');
+    return;
+  }
   page = cats.some(x => x[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'home';
   const label = catLabel(page);
-  const isCalc = page === 'calculators';
   $('#crumb').textContent = label;
   $('#heading').textContent = page === 'home' ? 'Thư viện ung thư học' : label;
-  $('#listtitle').textContent = page === 'home'
-    ? 'Tài liệu mới cập nhật'
-    : (isCalc ? 'Tài liệu lưu trữ mục Calculators' : 'Danh sách tài liệu');
-
-  const hero = document.querySelector('.hero');
-  const stats = $('#stats');
-  const calcWs = $('#calcWorkspace');
-  if (hero) hero.hidden = isCalc;
-  if (stats) stats.hidden = isCalc;
-  if (calcWs) {
-    calcWs.hidden = !isCalc;
-    if (isCalc && window.OncologyCalculators) {
-      window.OncologyCalculators.mount(calcWs);
-    }
-  }
-
+  $('#listtitle').textContent = page === 'home' ? 'Tài liệu mới cập nhật' : 'Danh sách tài liệu';
   document.querySelectorAll('[data-page]').forEach(a => {
     a.classList.toggle('active', a.dataset.page === page);
     if (a.dataset.page === page) a.setAttribute('aria-current', 'page');

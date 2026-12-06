@@ -1714,18 +1714,26 @@
   }
 
   // =========================================================================
-  // MAIN WORKSPACE SHELL
+  // STANDALONE PAGE SHELL & HASH ROUTER (#/hyponatremia, #/hypernatremia, ...)
   // =========================================================================
 
+  function parseRouteHash() {
+    const clean = location.hash.replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
+    return TOPICS.some(t => t.id === clean) ? clean : TOPICS[0].id;
+  }
+
   function renderBody() {
-    if (!rootEl) return;
+    const mainArea = document.getElementById('calApp');
+    if (!mainArea) return;
     const topic = TOPICS.find(t => t.id === activeTopicId) || TOPICS[0];
     if (!topic.tabs.some(tb => tb.id === activeSubTab)) {
       activeSubTab = topic.tabs[0].id;
     }
 
-    const mainArea = rootEl.querySelector('.calc-main');
-    if (!mainArea) return;
+    const mobileTitle = document.getElementById('calMobileTitle');
+    if (mobileTitle) mobileTitle.textContent = topic.title;
+    document.title = `${topic.title} – Oncology-Cal`;
+
     mainArea.replaceChildren();
 
     // Header
@@ -1735,7 +1743,12 @@
       el('span', topic.badge, 'calc-eyebrow-pill'),
       el('span', topic.source, 'meta')
     );
-    top.append(metaRow, el('h2', `${topic.title} (${topic.subtitle.split(' · ')[0]})`));
+    const h1 = el('h1');
+    h1.append(
+      document.createTextNode(topic.title + ' '),
+      el('span', `(${topic.subtitle.split(' · ')[0]})`)
+    );
+    top.append(metaRow, h1);
     mainArea.append(top);
 
     // Sub-tabs
@@ -1777,9 +1790,8 @@
   }
 
   function renderSidebarList() {
-    if (!rootEl) return;
-    const listWrap = rootEl.querySelector('.calc-topic-list');
-    const countBadge = rootEl.querySelector('.calc-topic-count');
+    const listWrap = document.getElementById('calTopicList');
+    const countBadge = document.getElementById('calTopicCount');
     if (!listWrap) return;
 
     const q = normalize(topicSearch).trim().split(/\s+/).filter(Boolean);
@@ -1795,72 +1807,81 @@
     }
 
     for (const t of filtered) {
-      const btn = el('button', undefined, `calc-topic-btn${t.id === activeTopicId ? ' active' : ''}`);
-      btn.type = 'button';
-      const ico = el('span', t.icon, 'calc-topic-ico');
-      const info = el('span', undefined, 'calc-topic-info');
+      const a = el('a', undefined, `cal-topic-link${t.id === activeTopicId ? ' active' : ''}`);
+      a.href = `#/${t.id}`;
+      const ico = el('span', t.icon, 'cal-topic-ico');
+      const info = el('span', undefined, 'cal-topic-info');
       info.append(el('strong', t.title), el('small', t.subtitle));
-      btn.append(ico, info, el('span', '›', 'calc-topic-arrow'));
-      btn.onclick = () => {
-        activeTopicId = t.id;
-        activeSubTab = t.tabs[0].id;
-        renderSidebarList();
-        renderBody();
-      };
-      listWrap.append(btn);
+      a.append(ico, info, el('span', '›', 'cal-topic-arrow'));
+      if (t.id === activeTopicId) a.setAttribute('aria-current', 'page');
+      listWrap.append(a);
     }
   }
 
-  function mount(container) {
-    if (!container) return;
-    if (rootEl === container && container.childElementCount > 0) {
-      return;
+  function syncThemeButton() {
+    const btn = document.getElementById('calThemeBtn');
+    if (!btn) return;
+    const isDark = document.body.classList.contains('dark');
+    btn.textContent = isDark ? '☀ Chế độ sáng' : '☾ Chế độ tối';
+  }
+
+  function handleHashRoute() {
+    const nextId = parseRouteHash();
+    if (nextId !== activeTopicId) {
+      activeTopicId = nextId;
+      activeSubTab = (TOPICS.find(t => t.id === activeTopicId) || TOPICS[0]).tabs[0].id;
     }
-    rootEl = container;
-    container.replaceChildren();
-
-    const shell = el('div', undefined, 'calc-shell');
-
-    // Left topic rail
-    const rail = el('div', undefined, 'calc-rail');
-    const railBrand = el('div', undefined, 'calc-rail-brand');
-    railBrand.append(
-      el('strong', 'Sổ tay Tính toán Lâm sàng'),
-      el('small', 'Theo phác đồ HSTC · Oncology-Library')
-    );
-
-    const searchInp = el('input', undefined, 'calc-rail-search');
-    searchInp.type = 'search';
-    searchInp.placeholder = 'Tìm chủ đề: Na⁺, K⁺, SIADH, KCl…';
-    searchInp.value = topicSearch;
-    searchInp.addEventListener('input', e => {
-      topicSearch = e.target.value;
-      renderSidebarList();
-    });
-
-    const railLabel = el('div', undefined, 'calc-rail-label');
-    railLabel.append(el('span', 'CHỦ ĐỀ ĐANG KÍCH HOẠT'), el('span', String(TOPICS.length), 'calc-topic-count'));
-
-    const topicList = el('div', undefined, 'calc-topic-list');
-
-    const expandBox = el('div', undefined, 'calc-expand-box');
-    expandBox.append(el('div', 'CẤU TRÚC MỞ RỘNG', 'calc-expand-label'), el('strong', 'Sẵn sàng bổ sung thêm chuyên đề'), el('div', 'Khi bạn gửi thêm tài liệu vào documents/HSTC/, sẽ kích hoạt thêm:', 'meta'));
-    const upcomingChips = el('div', undefined, 'calc-upcoming-chips');
-    for (const u of UPCOMING_TOPICS) upcomingChips.append(el('span', u, 'calc-upcoming-chip'));
-    expandBox.append(upcomingChips);
-
-    const disclaimer = el('p', 'Công cụ hỗ trợ tham khảo theo tài liệu HSTC nội bộ. Luôn đối chiếu diễn tiến lâm sàng và xét nghiệm thực tế của người bệnh.', 'calc-rail-note');
-
-    rail.append(railBrand, searchInp, railLabel, topicList, expandBox, disclaimer);
-
-    // Main panel
-    const mainArea = el('div', undefined, 'calc-main');
-    shell.append(rail, mainArea);
-    container.append(shell);
-
+    if (location.hash !== `#/${activeTopicId}`) {
+      history.replaceState(null, '', `#/${activeTopicId}`);
+    }
+    const sb = document.getElementById('calSidebar');
+    if (sb) sb.classList.remove('open');
     renderSidebarList();
     renderBody();
   }
 
-  window.OncologyCalculators = { mount };
+  function bootStandalone() {
+    if (!document.getElementById('calApp')) return;
+
+    // Theme init (default dark like MyMDCal unless user chose light)
+    try {
+      const saved = localStorage.getItem('oncology-cal-theme');
+      if (saved === 'light') document.body.classList.remove('dark');
+      else document.body.classList.add('dark');
+    } catch {}
+    syncThemeButton();
+
+    const themeBtn = document.getElementById('calThemeBtn');
+    if (themeBtn) {
+      themeBtn.onclick = () => {
+        document.body.classList.toggle('dark');
+        try {
+          localStorage.setItem('oncology-cal-theme', document.body.classList.contains('dark') ? 'dark' : 'light');
+        } catch {}
+        syncThemeButton();
+      };
+    }
+
+    const searchInp = document.getElementById('calSearch');
+    if (searchInp) {
+      searchInp.addEventListener('input', e => {
+        topicSearch = e.target.value;
+        renderSidebarList();
+      });
+    }
+
+    const sb = document.getElementById('calSidebar');
+    const openBtn = document.getElementById('calMenuBtn');
+    const closeBtn = document.getElementById('calCloseMenu');
+    if (openBtn && sb) openBtn.onclick = () => sb.classList.add('open');
+    if (closeBtn && sb) closeBtn.onclick = () => sb.classList.remove('open');
+    document.querySelector('.cal-main-shell')?.addEventListener('click', e => {
+      if (sb && !e.target.closest('#calMenuBtn')) sb.classList.remove('open');
+    });
+
+    window.addEventListener('hashchange', handleHashRoute);
+    handleHashRoute();
+  }
+
+  bootStandalone();
 })();
