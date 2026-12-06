@@ -2,6 +2,51 @@
   "repository": "https://github.com/DrTun-ng/Oncology-library",
   "driveFolder": "https://drive.google.com/drive/folders/1PdTVl1ufcYcoF4-DLAXz8YQL1C9UJbcV?usp=drive_link",
   "driveRootFolderId": "1PdTVl1ufcYcoF4-DLAXz8YQL1C9UJbcV",
-  "googleClientId": "",
-  "documents": []
+  "googleClientId": "804221977420-drdtcl758t7kv6ndqp1c2f51klsapc9a.apps.googleusercontent.com",
+  "documents": [
+    {
+      "id": "173f4527-140e-4453-ae58-979aaf12818d",
+      "title": "Ung thư đầu cổ",
+      "author": "NCCN",
+      "category": "guidelines",
+      "specialty": "Head and neck",
+      "year": 2025,
+      "updated": "2026-12-06",
+      "format": "PDF",
+      "keywords": [
+        "H&N"
+      ],
+      "summary": "",
+      "source": "Guideline",
+      "url": "https://drive.google.com/file/d/1d0OtLbfA5huswHvn050WMlMm_EA0FmoM/view",
+      "demo": false,
+      "storage": "gdrive",
+      "driveFileId": "1d0OtLbfA5huswHvn050WMlMm_EA0FmoM",
+      "fileName": "head-and-neck.pdf",
+      "mimeType": "application/pdf",
+      "fileSize": 3276627,
+      "driveFolderPath": "Oncology-Library / 03. Clinical Guidelines / Head and neck",
+      "shareMode": "private"
+    },
+    {
+      "id": "6964b407-4c77-44ca-8be7-247927255e55",
+      "title": "Ung thư vòm bài soạn",
+      "author": "Tự soạn",
+      "category": "lectures",
+      "specialty": "Head and neck",
+      "year": 2026,
+      "updated": "2026-12-06",
+      "format": "Markdown",
+      "keywords": [],
+      "summary": "",
+      "source": "",
+      "url": "articles/6964b407-4c7-Giao_trinh_Hoc_tap_Xa_tri_NPC_Notion.md",
+      "demo": false,
+      "contentPath": "articles/6964b407-4c7-Giao_trinh_Hoc_tap_Xa_tri_NPC_Notion.md",
+      "storage": "github",
+      "fileName": "Giao_trinh_Hoc_tap_Xa_tri_NPC_Notion.md",
+      "mimeType": "text/markdown",
+      "fileSize": 95840
+    }
+  ]
 }
