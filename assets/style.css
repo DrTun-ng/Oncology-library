@@ -253,6 +253,42 @@ header {
   text-overflow: ellipsis;
 }
 
+.crumb-home {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.crumb-home:hover {
+  color: var(--blue);
+  text-decoration: underline;
+}
+
+.home-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: border-color .15s, color .15s, background-color .15s;
+}
+
+.home-nav-btn:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+  background: var(--soft);
+}
+
+.home-nav-btn[hidden] {
+  display: none;
+}
+
 #menu {
   display: inline-grid;
   place-items: center;

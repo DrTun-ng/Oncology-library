@@ -1163,6 +1163,7 @@ function route() {
 
   const hero = document.querySelector('.hero');
   const homeView = $('#homeView');
+  const homeNavBtn = $('#homeNavBtn');
   const catalog = document.querySelector('.catalog');
   const reader = $('#readerView');
 
@@ -1172,6 +1173,7 @@ function route() {
     if (doc) {
       if (hero) hero.hidden = true;
       if (homeView) homeView.hidden = true;
+      if (homeNavBtn) homeNavBtn.hidden = false;
       if (catalog) catalog.hidden = true;
       if (reader) reader.hidden = false;
       $('#crumb').textContent = `${catLabel(doc.category)} / ${doc.title}`;
@@ -1193,6 +1195,7 @@ function route() {
   const isHome = page === 'home';
 
   if (homeView) homeView.hidden = !isHome;
+  if (homeNavBtn) homeNavBtn.hidden = isHome;
   if (hero) hero.hidden = isHome;
   if (catalog) catalog.hidden = isHome;
   if (reader) reader.hidden = true;

@@ -358,7 +358,41 @@ code {
   max-width: 1440px;
 }
 
-.cal-mobile-bar,
+.cal-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.cal-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cal-home-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 600;
+  transition: border-color .15s, color .15s, background-color .15s;
+}
+
+.cal-home-pill:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+
 .cal-mobile-only {
   display: none;
 }
@@ -1035,12 +1069,7 @@ code {
     margin-left: 0;
     padding: 14px 16px 30px;
   }
-  .cal-mobile-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 14px;
+  .cal-topbar {
     padding-bottom: 12px;
     border-bottom: 1px solid var(--line);
   }
