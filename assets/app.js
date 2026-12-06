@@ -2,13 +2,26 @@
 
 const cats = [
   ['home', 'Trang chủ', '⌂'],
-  ['lectures', 'Bài giảng chuyên môn', '▤'],
-  ['trials', 'Landmark Trials', '◈'],
-  ['guidelines', 'Clinical Guidelines', '▣'],
-  ['protocols', 'Clinical Protocols', '☷'],
-  ['calculators', 'Calculators', '⊞'],
-  ['other', 'Khác', '⋯']
+  ['lectures', 'Bài giảng chuyên môn', '📘'],
+  ['trials', 'Landmark Trials', '📕'],
+  ['guidelines', 'Clinical Guidelines', '📗'],
+  ['protocols', 'Clinical Protocols', '📙'],
+  ['calculators', 'Calculators', '📓'],
+  ['other', 'Khác', '📒']
 ];
+
+const CATEGORY_BOOK_META = {
+  lectures: { icon: '📘', cls: 'book-lectures', label: 'Bài giảng' },
+  trials: { icon: '📕', cls: 'book-trials', label: 'Landmark Trial' },
+  guidelines: { icon: '📗', cls: 'book-guidelines', label: 'Guideline' },
+  protocols: { icon: '📙', cls: 'book-protocols', label: 'Protocol' },
+  calculators: { icon: '📓', cls: 'book-calculators', label: 'Calculator' },
+  other: { icon: '📒', cls: 'book-other', label: 'Ghi chú' }
+};
+
+function bookMeta(catId) {
+  return CATEGORY_BOOK_META[catId] || CATEGORY_BOOK_META.other;
+}
 
 const VALID_CATEGORIES = cats.filter(c => c[0] !== 'home').map(c => c[0]);
 const VALID_FORMATS = ['PDF', 'Word', 'PowerPoint', 'Excel', 'Video', 'Markdown', 'Link'];
@@ -1177,15 +1190,58 @@ function statusChipInfo(status) {
 }
 
 const HOME_TILES = [
-  { id: 'lectures', title: 'Bài giảng chuyên môn', icon: '▤', href: '#lectures', cover: 'assets/covers/lectures.jpg' },
-  { id: 'trials', title: 'Landmark Trials', icon: '◈', href: '#trials', cover: 'assets/covers/trials.jpg' },
-  { id: 'guidelines', title: 'Clinical Guidelines', icon: '▣', href: '#guidelines', cover: 'assets/covers/guidelines.jpg' },
-  { id: 'protocols', title: 'Clinical Protocols', icon: '☷', href: '#protocols', cover: 'assets/covers/protocols.jpg' },
-  { id: 'calculators', title: 'Calculators', icon: '⊞', href: 'calculators.html#/hyponatremia', cover: 'assets/covers/calculators.jpg', badge: '4 chuyên đề' },
-  { id: 'other', title: 'Khác', icon: '⋯', href: '#other', cover: 'assets/covers/other.jpg' }
+  { id: 'lectures', title: 'Bài giảng chuyên môn', icon: '📘', href: '#lectures', cover: 'assets/covers/lectures.jpg' },
+  { id: 'trials', title: 'Landmark Trials', icon: '📕', href: '#trials', cover: 'assets/covers/trials.jpg' },
+  { id: 'guidelines', title: 'Clinical Guidelines', icon: '📗', href: '#guidelines', cover: 'assets/covers/guidelines.jpg' },
+  { id: 'protocols', title: 'Clinical Protocols', icon: '📙', href: '#protocols', cover: 'assets/covers/protocols.jpg' },
+  { id: 'calculators', title: 'Calculators', icon: '📓', href: 'calculators.html#/hyponatremia', cover: 'assets/covers/calculators.jpg', badge: '4 chuyên đề' },
+  { id: 'other', title: 'Khác', icon: '📒', href: '#other', cover: 'assets/covers/other.jpg' }
 ];
 
 let featuredExpanded = false;
+let viewMode = 'icon';
+let filtersOpen = false;
+
+try {
+  const savedView = localStorage.getItem('oncology-view-mode');
+  if (savedView === 'list' || savedView === 'icon') viewMode = savedView;
+  if (localStorage.getItem('oncology-filters-open') === '1') filtersOpen = true;
+} catch {}
+
+function countActiveFilters() {
+  let n = 0;
+  for (const id of ['search', 'type', 'storage', 'specialty', 'year']) {
+    if ($('#' + id)?.value?.trim()) n++;
+  }
+  return n;
+}
+
+function updateCatalogToolbarUI() {
+  const listBtn = $('#viewListBtn');
+  const iconBtn = $('#viewIconBtn');
+  const itemsEl = $('#items');
+  if (listBtn && iconBtn) {
+    listBtn.classList.toggle('active', viewMode === 'list');
+    listBtn.setAttribute('aria-pressed', String(viewMode === 'list'));
+    iconBtn.classList.toggle('active', viewMode === 'icon');
+    iconBtn.setAttribute('aria-pressed', String(viewMode === 'icon'));
+  }
+  if (itemsEl) {
+    itemsEl.classList.toggle('view-list', viewMode === 'list');
+    itemsEl.classList.toggle('view-icon', viewMode === 'icon');
+  }
+
+  const panel = $('#filtersPanel');
+  const toggleBtn = $('#filterToggleBtn');
+  const activeCount = countActiveFilters();
+  if (panel) panel.hidden = !filtersOpen;
+  if (toggleBtn) {
+    toggleBtn.setAttribute('aria-expanded', String(filtersOpen));
+    toggleBtn.classList.toggle('active', filtersOpen || activeCount > 0);
+    const badge = activeCount > 0 ? ` (${activeCount})` : '';
+    toggleBtn.textContent = filtersOpen ? `🔍 Ẩn tìm kiếm${badge} ▴` : `🔍 Tìm kiếm & lọc${badge} ▾`;
+  }
+}
 
 function renderHomeGrid() {
   const grid = $('#homeGrid');
@@ -1234,7 +1290,7 @@ function renderHomeGrid() {
       const row = el('a', undefined, 'featured-row');
       row.href = `#doc/${encodeURIComponent(d.id)}`;
       const left = el('span', undefined, 'featured-row-main');
-      const ico = d.format === 'Video' ? '🎬' : (d.format === 'PDF' ? '📕' : (d.format === 'Markdown' || d.contentPath ? '📄' : '📘'));
+      const ico = bookMeta(d.category).icon;
       left.append(el('span', ico), el('span', d.title, 'featured-row-title'));
       row.append(left, el('span', catLabel(d.category), 'meta'));
       list.append(row);
@@ -1270,6 +1326,7 @@ function render() {
     .sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
 
   $('#count').textContent = `${filtered.length} tài liệu phù hợp`;
+  updateCatalogToolbarUI();
 
   const area = $('#items');
   area.replaceChildren();
@@ -1278,53 +1335,34 @@ function render() {
   }
 
   for (const d of filtered) {
-    const card = el('article', undefined, 'doc');
-    const chips = el('div', undefined, 'chips');
     const stKey = detectStorage(d);
     const sInfo = storageInfo(stKey);
-
-    for (const t of [d.format, catLabel(d.category), d.specialty].filter(Boolean)) {
-      chips.append(el('span', t, 'chip'));
-    }
-    chips.append(el('span', sInfo.chip, sInfo.cls));
-    if (d.contentPath || d.format === 'Markdown') chips.append(el('span', '📄 Toàn văn', 'chip chip-added'));
-    if (d.demo) chips.append(el('span', 'MINH HỌA', 'chip demo'));
-    const st = getDocStatus(d);
-    const stInfo = statusChipInfo(st);
-    if (stInfo) chips.append(el('span', stInfo[0], stInfo[1]));
-
-    card.append(
-      chips,
-      el('h3', d.title),
-      el('div', [d.author || 'Chưa cung cấp tác giả', d.year || 'Chưa rõ năm', `Cập nhật ${d.updated || '—'}`].join(' · '), 'meta'),
-      el('p', d.summary || 'Chưa có tóm tắt'),
-      el('div', (d.keywords || []).join(' · '), 'meta'),
-      el('div', `Lưu trữ: ${sInfo.label} · Nguồn: ${d.source || 'Chưa cung cấp'}`, 'source')
-    );
-
-    const actions = el('div', undefined, 'actions');
+    const bMeta = bookMeta(d.category);
     const temp = temporary.get(d.id);
     const resolvedUrl = safeURL((temp && temp.repoPath === d.url ? temp.url : '') || d.url);
     const hasReadable = Boolean(resolvedUrl || d.contentPath || temporaryArticles.has(d.id));
     const gd = parseGoogleDrive(d.url);
+    const openDoc = () => {
+      if (hasReadable) location.hash = `#doc/${encodeURIComponent(d.id)}`;
+    };
 
+    const actions = el('div', undefined, viewMode === 'list' ? 'doc-list-actions' : 'actions');
     if (hasReadable) {
       const b = el('button', d.contentPath || d.format === 'Markdown' ? 'Đọc toàn văn' : 'Mở tài liệu', 'primary');
       b.type = 'button';
-      b.onclick = () => {
-        location.hash = `#doc/${encodeURIComponent(d.id)}`;
-      };
+      b.onclick = openDoc;
       actions.append(b);
 
       if (gd && !gd.isFolder && gd.downloadUrl) {
-        const dl = el('a', '⬇ Tải từ Drive');
+        const dl = el('a', '⬇ Tải');
         dl.href = gd.downloadUrl;
         dl.target = '_blank';
         dl.rel = 'noopener noreferrer';
+        dl.title = 'Tải tệp gốc từ Google Drive';
         actions.append(dl);
       } else if (resolvedUrl) {
         const isExternal = /^https?:\/\//i.test(d.url || '');
-        const a = el('a', isExternal ? 'Mở nguồn ↗' : '⬇ Tải tệp');
+        const a = el('a', isExternal ? 'Nguồn ↗' : '⬇ Tải');
         a.href = resolvedUrl;
         if (!isExternal) {
           a.download = (temp && temp.repoPath === d.url ? temp.name : d.url.split('/').pop()) || '';
@@ -1335,7 +1373,7 @@ function render() {
         actions.append(a);
       }
     } else {
-      actions.append(el('span', 'Chưa đính kèm tệp', 'meta'));
+      actions.append(el('span', 'Chưa đính kèm', 'meta'));
     }
 
     if (adminMode) {
@@ -1356,8 +1394,72 @@ function render() {
       actions.append(adminBtns);
     }
 
-    card.append(actions);
-    area.append(card);
+    const st = getDocStatus(d);
+    const stInfo = statusChipInfo(st);
+
+    if (viewMode === 'list') {
+      const row = el('article', undefined, `doc-list-row ${bMeta.cls}`);
+      const left = el('div', undefined, 'doc-list-left');
+      const bookBadge = el('div', bMeta.icon, 'doc-list-book');
+      bookBadge.title = `${catLabel(d.category)} · ${d.format}`;
+      bookBadge.onclick = openDoc;
+
+      const info = el('div', undefined, 'doc-list-info');
+      const titleEl = el('h3', d.title, 'doc-list-title');
+      titleEl.onclick = openDoc;
+
+      const chips = el('div', undefined, 'chips');
+      chips.append(el('span', d.format || '—', 'chip'));
+      if (d.specialty) chips.append(el('span', d.specialty, 'chip'));
+      chips.append(el('span', sInfo.chip, sInfo.cls));
+      if (d.contentPath || d.format === 'Markdown') chips.append(el('span', '📄 Toàn văn', 'chip chip-added'));
+      if (d.demo) chips.append(el('span', 'MINH HỌA', 'chip demo'));
+      if (stInfo) chips.append(el('span', stInfo[0], stInfo[1]));
+
+      const metaLine = el('div', [
+        d.author || 'Chưa rõ tác giả',
+        d.year || '',
+        `Cập nhật ${d.updated || '—'}`
+      ].filter(Boolean).join(' · '), 'meta');
+
+      info.append(titleEl, chips, metaLine);
+      left.append(bookBadge, info);
+      row.append(left, actions);
+      area.append(row);
+    } else {
+      const card = el('article', undefined, `doc-icon-card ${bMeta.cls}`);
+
+      const tile = el('div', undefined, 'doc-book-tile');
+      tile.onclick = openDoc;
+      tile.append(
+        el('span', d.format || '—', 'doc-book-fmt'),
+        el('span', bMeta.icon, 'doc-book-glyph'),
+        el('span', d.specialty || bMeta.label, 'doc-book-cat')
+      );
+
+      const body = el('div', undefined, 'doc-icon-body');
+      const titleEl = el('h3', d.title, 'doc-icon-title');
+      titleEl.onclick = openDoc;
+
+      const chips = el('div', undefined, 'chips');
+      chips.append(el('span', sInfo.chip, sInfo.cls));
+      if (d.contentPath || d.format === 'Markdown') chips.append(el('span', '📄 Toàn văn', 'chip chip-added'));
+      if (d.demo) chips.append(el('span', 'MINH HỌA', 'chip demo'));
+      if (stInfo) chips.append(el('span', stInfo[0], stInfo[1]));
+
+      const metaLine = el('div', [
+        d.author || 'Chưa cung cấp tác giả',
+        d.year || '',
+        `Cập nhật ${d.updated || '—'}`
+      ].filter(Boolean).join(' · '), 'meta');
+
+      body.append(titleEl, chips, metaLine);
+      if (d.summary) body.append(el('p', d.summary, 'doc-icon-summary'));
+      body.append(actions);
+
+      card.append(tile, body);
+      area.append(card);
+    }
   }
 
   updateBadgesAndBanner();
@@ -2366,6 +2468,28 @@ $('#reset').onclick = () => {
   for (const id of ['search', 'type', 'storage', 'specialty', 'year']) $('#' + id).value = '';
   render();
 };
+
+const filterToggleBtn = $('#filterToggleBtn');
+if (filterToggleBtn) {
+  filterToggleBtn.onclick = () => {
+    filtersOpen = !filtersOpen;
+    try { localStorage.setItem('oncology-filters-open', filtersOpen ? '1' : '0'); } catch {}
+    updateCatalogToolbarUI();
+    if (filtersOpen) $('#search')?.focus();
+  };
+}
+
+for (const btn of [$('#viewListBtn'), $('#viewIconBtn')]) {
+  if (!btn) continue;
+  btn.onclick = () => {
+    const next = btn.dataset.view;
+    if (next === 'list' || next === 'icon') {
+      viewMode = next;
+      try { localStorage.setItem('oncology-view-mode', viewMode); } catch {}
+      render();
+    }
+  };
+}
 
 window.addEventListener('hashchange', route);
 

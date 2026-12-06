@@ -91,31 +91,43 @@
           <h2 id="listtitle">Tài liệu mới cập nhật</h2>
           <p id="count" role="status"></p>
         </div>
-        <button id="reset" type="button">Xóa bộ lọc</button>
+        <div class="catalog-controls">
+          <div class="view-switch" role="group" aria-label="Chế độ hiển thị tài liệu">
+            <button type="button" id="viewListBtn" class="view-btn" data-view="list" aria-pressed="false" title="Hiển thị dạng danh sách">☰ List</button>
+            <button type="button" id="viewIconBtn" class="view-btn active" data-view="icon" aria-pressed="true" title="Hiển thị dạng biểu tượng sách">⊞ Icon</button>
+          </div>
+          <button type="button" id="filterToggleBtn" class="filter-toggle-btn" aria-expanded="false" aria-controls="filtersPanel">🔍 Tìm kiếm &amp; lọc ▾</button>
+        </div>
       </div>
-      <div class="filters">
-        <label class="search">
-          Tìm kiếm
-          <input id="search" type="search" placeholder="Tiêu đề, tác giả, từ khóa, chuyên ngành…">
-        </label>
-        <label>
-          Loại tài liệu
-          <select id="type"></select>
-        </label>
-        <label>
-          Vị trí lưu trữ
-          <select id="storage"></select>
-        </label>
-        <label>
-          Chuyên ngành
-          <select id="specialty"></select>
-        </label>
-        <label>
-          Năm
-          <select id="year"></select>
-        </label>
+      <div id="filtersPanel" class="filters-panel" hidden>
+        <div class="filters">
+          <label class="search">
+            Tìm kiếm
+            <input id="search" type="search" placeholder="Tiêu đề, tác giả, từ khóa, chuyên ngành…">
+          </label>
+          <label>
+            Loại tài liệu
+            <select id="type"></select>
+          </label>
+          <label>
+            Vị trí lưu trữ
+            <select id="storage"></select>
+          </label>
+          <label>
+            Chuyên ngành
+            <select id="specialty"></select>
+          </label>
+          <label>
+            Năm
+            <select id="year"></select>
+          </label>
+        </div>
+        <div class="filters-foot">
+          <span class="meta">Lọc nhanh theo tiêu đề, tác giả, từ khóa, chuyên ngành hoặc nơi lưu trữ.</span>
+          <button id="reset" type="button">Xóa bộ lọc</button>
+        </div>
       </div>
-      <div id="items" class="items"></div>
+      <div id="items" class="items view-icon"></div>
     </section>
 
     <section id="readerView" class="reader-view" hidden aria-label="Đọc tài liệu toàn trang">
