@@ -1046,9 +1046,25 @@ function render() {
 function route() {
   page = cats.some(x => x[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'home';
   const label = catLabel(page);
+  const isCalc = page === 'calculators';
   $('#crumb').textContent = label;
   $('#heading').textContent = page === 'home' ? 'Thư viện ung thư học' : label;
-  $('#listtitle').textContent = page === 'home' ? 'Tài liệu mới cập nhật' : 'Danh sách tài liệu';
+  $('#listtitle').textContent = page === 'home'
+    ? 'Tài liệu mới cập nhật'
+    : (isCalc ? 'Tài liệu lưu trữ mục Calculators' : 'Danh sách tài liệu');
+
+  const hero = document.querySelector('.hero');
+  const stats = $('#stats');
+  const calcWs = $('#calcWorkspace');
+  if (hero) hero.hidden = isCalc;
+  if (stats) stats.hidden = isCalc;
+  if (calcWs) {
+    calcWs.hidden = !isCalc;
+    if (isCalc && window.OncologyCalculators) {
+      window.OncologyCalculators.mount(calcWs);
+    }
+  }
+
   document.querySelectorAll('[data-page]').forEach(a => {
     a.classList.toggle('active', a.dataset.page === page);
     if (a.dataset.page === page) a.setAttribute('aria-current', 'page');
