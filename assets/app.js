@@ -5,7 +5,7 @@ const cats = [
   ['lectures', 'Bài giảng chuyên môn', '📘'],
   ['trials', 'Landmark Trials', '📕'],
   ['guidelines', 'Clinical Guidelines', '📗'],
-  ['protocols', 'Clinical Protocols', '📙'],
+  ['protocols', 'Radiotherapy', '📙'],
   ['calculators', 'Calculators', '📓'],
   ['other', 'Khác', '📒']
 ];
@@ -14,7 +14,7 @@ const CATEGORY_BOOK_META = {
   lectures: { icon: '📘', cls: 'book-lectures', label: 'Bài giảng' },
   trials: { icon: '📕', cls: 'book-trials', label: 'Landmark Trial' },
   guidelines: { icon: '📗', cls: 'book-guidelines', label: 'Guideline' },
-  protocols: { icon: '📙', cls: 'book-protocols', label: 'Protocol' },
+  protocols: { icon: '📙', cls: 'book-protocols', label: 'Radiotherapy' },
   calculators: { icon: '📓', cls: 'book-calculators', label: 'Calculator' },
   other: { icon: '📒', cls: 'book-other', label: 'Ghi chú' }
 };
@@ -1201,6 +1201,40 @@ function updateBadgesAndBanner() {
     authBadge.textContent = ghAuth.canPush ? `✓ GitHub @${ghAuth.login}` : `GitHub @${ghAuth.login} (chỉ đọc)`;
   }
 
+  // Top-right header status icons & quick sync button
+  const hDrive = $('#headerDriveBtn');
+  if (hDrive) {
+    const driveOk = Boolean(window.OncologyDrive?.isConnected());
+    const sess = window.OncologyDrive?.getSession();
+    hDrive.classList.toggle('connected', driveOk);
+    hDrive.title = driveOk
+      ? `Google Drive: Đã kết nối${sess?.userEmail ? ` (${sess.userEmail})` : ''} — bấm để quản lý`
+      : 'Google Drive: Chưa kết nối — bấm để kết nối OAuth 2.0';
+  }
+
+  const hGh = $('#headerGhBtn');
+  if (hGh) {
+    const ghConnected = Boolean(ghAuth);
+    const ghWrite = Boolean(ghAuth?.canPush);
+    hGh.classList.toggle('connected', ghConnected && ghWrite);
+    hGh.classList.toggle('readonly', ghConnected && !ghWrite);
+    hGh.title = ghConnected
+      ? `GitHub: Đã kết nối @${ghAuth.login} (${ghWrite ? 'có quyền ghi' : 'chỉ đọc'}) — bấm để quản lý`
+      : 'GitHub: Chưa kết nối — bấm để nhập Fine-grained PAT';
+  }
+
+  const hSync = $('#headerQuickSyncBtn');
+  const hSyncTxt = $('#headerQuickSyncText');
+  if (hSync && hSyncTxt) {
+    hSync.classList.toggle('has-pending', c.total > 0);
+    hSyncTxt.textContent = c.total > 0 ? `Đồng bộ (${c.total})` : 'Đồng bộ';
+    hSync.title = c.total > 0
+      ? (ghAuth?.canPush
+        ? `Đồng bộ ngay ${c.total} thay đổi lên GitHub`
+        : `Có ${c.total} thay đổi chưa đồng bộ — bấm để kết nối GitHub và đẩy lên`)
+      : 'Đồng bộ nhanh lên GitHub (hiện đã khớp bản gốc)';
+  }
+
   const banner = $('#draftBanner');
   const showBanner = adminMode || c.total > 0;
   banner.hidden = !showBanner;
@@ -1231,7 +1265,7 @@ const HOME_TILES = [
   { id: 'lectures', title: 'Bài giảng chuyên môn', icon: '📘', href: '#lectures', cover: 'assets/covers/lectures.jpg' },
   { id: 'trials', title: 'Landmark Trials', icon: '📕', href: '#trials', cover: 'assets/covers/trials.jpg' },
   { id: 'guidelines', title: 'Clinical Guidelines', icon: '📗', href: '#guidelines', cover: 'assets/covers/guidelines.jpg' },
-  { id: 'protocols', title: 'Clinical Protocols', icon: '📙', href: '#protocols', cover: 'assets/covers/protocols.jpg' },
+  { id: 'protocols', title: 'Radiotherapy', icon: '📙', href: '#protocols', cover: 'assets/covers/protocols.jpg' },
   { id: 'calculators', title: 'Calculators', icon: '📓', href: 'calculators.html#/hyponatremia', cover: 'assets/covers/calculators.jpg', badge: '4 chuyên đề' },
   { id: 'other', title: 'Khác', icon: '📒', href: '#other', cover: 'assets/covers/other.jpg' }
 ];
@@ -2669,6 +2703,43 @@ $('#theme').onclick = () => {
     localStorage.setItem('oncology-theme', document.body.classList.contains('dark') ? 'dark' : 'light');
   } catch {}
 };
+
+// Top-right Drive/GitHub status icons & Quick Sync button
+if ($('#headerDriveBtn')) {
+  $('#headerDriveBtn').onclick = () => {
+    openAdminPanel('sync');
+    $('#driveClientIdInput')?.focus();
+  };
+}
+if ($('#headerGhBtn')) {
+  $('#headerGhBtn').onclick = () => {
+    openAdminPanel('sync');
+    $('#ghTokenInput')?.focus();
+  };
+}
+if ($('#headerQuickSyncBtn')) {
+  $('#headerQuickSyncBtn').onclick = async () => {
+    if (!ready) return;
+    const c = computeChanges();
+    if (!ghAuth?.canPush) {
+      openAdminPanel('sync');
+      showStatus(
+        c.total > 0
+          ? `Có ${c.total} thay đổi chưa đồng bộ. Hãy xác thực GitHub (Fine-grained PAT) bên dưới rồi nhấn "↑ Đồng bộ lên GitHub".`
+          : 'Nhập GitHub Fine-grained PAT bên dưới để kích hoạt đồng bộ nhanh lên GitHub.'
+      );
+      $('#ghTokenInput')?.focus();
+      return;
+    }
+    if (!c.total) {
+      openAdminPanel('sync');
+      showStatus('✓ Mọi tài liệu và thư mục hiện đã đồng bộ mới nhất với GitHub.');
+      return;
+    }
+    openAdminPanel('sync');
+    await publishToGithub();
+  };
+}
 
 try {
   document.body.classList.toggle(

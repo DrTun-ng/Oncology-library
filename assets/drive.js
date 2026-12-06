@@ -10,7 +10,7 @@
     lectures: '01. Lectures',
     trials: '02. Landmark Trials',
     guidelines: '03. Clinical Guidelines',
-    protocols: '04. Clinical Protocols',
+    protocols: '04. Radiotherapy',
     calculators: '05. Calculators',
     other: '06. Others',
     backup: '99. Backup'

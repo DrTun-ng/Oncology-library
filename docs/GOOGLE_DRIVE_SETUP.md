@@ -98,7 +98,7 @@ Google Drive
     ├── 01. Lectures / [Chuyên ngành]
     ├── 02. Landmark Trials / [Chuyên ngành]
     ├── 03. Clinical Guidelines / [Chuyên ngành]
-    ├── 04. Clinical Protocols / [Chuyên ngành]
+    ├── 04. Radiotherapy / [Chuyên ngành]
     ├── 05. Calculators
     ├── 06. Others
     └── 99. Backup

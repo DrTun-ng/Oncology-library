@@ -7,7 +7,7 @@ Website tĩnh tiếng Việt (HTML/CSS/JavaScript thuần, tương thích GitHub
 ## 1. Kiến trúc lưu trữ
 
 - **GitHub Pages (`DrTun-ng/Oncology-library`)**: chỉ lưu mã nguồn website, metadata `data/documents.json`, bài viết toàn văn Markdown (`articles/`) và các công cụ tính toán lâm sàng (`calculators.html`, `calculators/`). **Không đẩy bản sao file nhị phân dung lượng lớn lên GitHub.**
-- **Google Drive**: nơi lưu trữ chính cho **PDF, Word, PowerPoint, Excel và Video**. Tự động tổ chức thư mục con theo danh mục (`01. Lectures`, `02. Landmark Trials`, `03. Clinical Guidelines`, `04. Clinical Protocols`, `05. Calculators`, `06. Others`, `99. Backup`) và chuyên ngành.
+- **Google Drive**: nơi lưu trữ chính cho **PDF, Word, PowerPoint, Excel và Video**. Tự động tổ chức thư mục con theo danh mục (`01. Lectures`, `02. Landmark Trials`, `03. Clinical Guidelines`, `04. Radiotherapy`, `05. Calculators`, `06. Others`, `99. Backup`) và chuyên ngành.
 - **IndexedDB (`OncologyLibraryDraftDB`)**: tự động lưu bản nháp và tệp tạm nếu quá trình đồng bộ GitHub gặp lỗi hoặc chưa kết nối, khắc phục hoàn toàn lỗi mất dữ liệu khi tải lại trang.
 
 ---
