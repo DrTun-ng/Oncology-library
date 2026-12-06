@@ -18,6 +18,9 @@ for d in data['documents']:
     url = d.get('url', '')
     if url and not url.startswith('https://'):
         assert (root / url).is_file(), f"Missing local file: {url}"
+    cp = d.get('contentPath', '')
+    if cp:
+        assert (root / cp).is_file(), f"Missing contentPath file: {cp}"
 
 required_files = [
     'index.html',

@@ -140,11 +140,20 @@ code {
   width: 38px;
   height: 38px;
   border-radius: 11px;
-  background: linear-gradient(135deg, #0ea5e9, #10b981);
+  background: #1a1014;
   display: grid;
   place-items: center;
   font-size: 19px;
   flex: none;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+
+.cal-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .cal-back-lib {

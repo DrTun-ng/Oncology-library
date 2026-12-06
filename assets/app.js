@@ -39,6 +39,7 @@ const EXT_MAP = {
 };
 const MAX_GITHUB_FILE_BYTES = 20 * 1024 * 1024;
 const DRAFT_KEY = 'oncology-admin-draft-v1';
+const DEFAULT_DRIVE_FOLDER = 'https://drive.google.com/drive/folders/1PdTVl1ufcYcoF4-DLAXz8YQL1C9UJbcV?usp=drive_link';
 
 const $ = s => document.querySelector(s);
 const el = (tag, text, cls) => {
@@ -53,7 +54,9 @@ let originalDocs = [];
 let baseSignature = '';
 let ready = false;
 let page = 'home';
+let lastListPage = 'home';
 let repository = '';
+let driveFolder = DEFAULT_DRIVE_FOLDER;
 let adminMode = false;
 let editingId = null;
 let activeTab = 'list';
@@ -63,6 +66,7 @@ let ghAuth = null;
 let localServerAvailable = false;
 
 const temporary = new Map();
+const temporaryArticles = new Map();
 const deletedStack = [];
 const linkCheckResults = new Map();
 
@@ -254,7 +258,7 @@ function revokeTemp(id) {
 }
 
 function canonicalDoc(d) {
-  return {
+  const obj = {
     id: String(d.id || ''),
     title: String(d.title || ''),
     author: String(d.author || ''),
@@ -269,13 +273,17 @@ function canonicalDoc(d) {
     url: String(d.url || ''),
     demo: Boolean(d.demo)
   };
+  const cp = String(d.contentPath || '').trim();
+  if (cp) obj.contentPath = cp;
+  return obj;
 }
 
 function getDocStatus(doc) {
   const orig = originalDocs.find(x => x.id === doc.id);
   if (!orig) return 'added';
   const temp = temporary.get(doc.id);
-  if ((temp && temp.repoPath === doc.url) || orig.url !== doc.url) return 'replaced';
+  const tempArt = temporaryArticles.get(doc.id);
+  if ((temp && temp.repoPath === doc.url) || (tempArt && tempArt.repoPath === doc.contentPath) || orig.url !== doc.url) return 'replaced';
   if (JSON.stringify(canonicalDoc(orig)) !== JSON.stringify(canonicalDoc(doc))) return 'edited';
   return 'unchanged';
 }
@@ -295,20 +303,27 @@ function computeChanges() {
 
   const deleted = originalDocs.filter(orig => !currentIds.has(orig.id));
 
-  const activeLocalUrls = new Set(
-    docs.map(d => d.url).filter(u => u && !/^https?:\/\//i.test(u))
-  );
-  const obsoleteFiles = [...new Set(
-    originalDocs
-      .map(d => d.url)
-      .filter(u => u && !/^https?:\/\//i.test(u) && !activeLocalUrls.has(u))
-  )];
+  const activeLocalUrls = new Set();
+  for (const d of docs) {
+    if (d.url && !/^https?:\/\//i.test(d.url)) activeLocalUrls.add(d.url);
+    if (d.contentPath && !/^https?:\/\//i.test(d.contentPath)) activeLocalUrls.add(d.contentPath);
+  }
+  const origLocalPaths = [];
+  for (const d of originalDocs) {
+    if (d.url && !/^https?:\/\//i.test(d.url)) origLocalPaths.push(d.url);
+    if (d.contentPath && !/^https?:\/\//i.test(d.contentPath)) origLocalPaths.push(d.contentPath);
+  }
+  const obsoleteFiles = [...new Set(origLocalPaths.filter(u => !activeLocalUrls.has(u)))];
 
   const uploadFiles = [];
   for (const d of docs) {
     const temp = temporary.get(d.id);
     if (temp && temp.repoPath === d.url) {
       uploadFiles.push({ doc: d, ...temp });
+    }
+    const art = temporaryArticles.get(d.id);
+    if (art && art.repoPath === d.contentPath && (!temp || temp.repoPath !== art.repoPath)) {
+      uploadFiles.push({ doc: d, ...art });
     }
   }
 
@@ -582,9 +597,24 @@ async function localUploadFile(repoPath, file) {
   return data;
 }
 
+async function localExtractArticle(articlePath, file) {
+  const contentBase64 = await fileToBase64(file);
+  const r = await fetch('/api/local-extract-article', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ articlePath, filename: file.name, contentBase64 })
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok || !data.ok) {
+    throw Error(data.error || `Lỗi trích xuất nguyên văn (HTTP ${r.status})`);
+  }
+  return data;
+}
+
 async function localSaveDocumentsJson() {
   const payload = {
     repository: repository || defaultRepoUrl(),
+    driveFolder: driveFolder || DEFAULT_DRIVE_FOLDER,
     documents: docs.map(canonicalDoc)
   };
   const r = await fetch('/api/local-save-json', {
@@ -600,6 +630,14 @@ async function localSaveDocumentsJson() {
   baseSignature = JSON.stringify(originalDocs);
   clearDraftStorage();
   return data;
+}
+
+function syncDriveFolderLinks() {
+  const href = safeURL(driveFolder || DEFAULT_DRIVE_FOLDER) || DEFAULT_DRIVE_FOLDER;
+  for (const sel of ['#openDriveFolder', '#adminDriveLink', '#formDriveFolderLink']) {
+    const link = $(sel);
+    if (link) link.href = href;
+  }
 }
 
 function updateUploadTargetUI() {
@@ -795,6 +833,7 @@ async function publishToGithub() {
     setFieldCheck('#ghPublishLog', '', 'Đang cập nhật data/documents.json…');
     const payload = JSON.stringify({
       repository: repository || `https://github.com/${ghAuth.owner}/${ghAuth.repo}`,
+      driveFolder: driveFolder || DEFAULT_DRIVE_FOLDER,
       documents: docs.map(canonicalDoc)
     }, null, 2) + '\n';
     const jsonRes = await ghPutFile(
@@ -808,6 +847,7 @@ async function publishToGithub() {
     );
 
     for (const id of [...temporary.keys()]) revokeTemp(id);
+    temporaryArticles.clear();
     deletedStack.length = 0;
     originalDocs = clone(docs.map(canonicalDoc));
     baseSignature = JSON.stringify(originalDocs);
@@ -922,7 +962,86 @@ function statusChipInfo(status) {
   return null;
 }
 
+const HOME_TILES = [
+  { id: 'lectures', title: 'Bài giảng chuyên môn', icon: '▤', href: '#lectures', cover: 'assets/covers/lectures.jpg' },
+  { id: 'trials', title: 'Landmark Trials', icon: '◈', href: '#trials', cover: 'assets/covers/trials.jpg' },
+  { id: 'guidelines', title: 'Clinical Guidelines', icon: '▣', href: '#guidelines', cover: 'assets/covers/guidelines.jpg' },
+  { id: 'protocols', title: 'Clinical Protocols', icon: '☷', href: '#protocols', cover: 'assets/covers/protocols.jpg' },
+  { id: 'calculators', title: 'Calculators', icon: '⊞', href: 'calculators.html#/hyponatremia', cover: 'assets/covers/calculators.jpg', badge: '4 chuyên đề' },
+  { id: 'other', title: 'Khác', icon: '⋯', href: '#other', cover: 'assets/covers/other.jpg' }
+];
+
+let featuredExpanded = false;
+
+function renderHomeGrid() {
+  const grid = $('#homeGrid');
+  if (grid) {
+    grid.replaceChildren();
+    for (const t of HOME_TILES) {
+      const a = el('a', undefined, 'notion-card');
+      a.href = t.href;
+
+      const coverWrap = el('div', undefined, 'notion-card-cover');
+      const img = el('img');
+      img.src = t.cover;
+      img.alt = t.title;
+      img.loading = 'lazy';
+      coverWrap.append(img);
+
+      const foot = el('div', undefined, 'notion-card-foot');
+      const label = el('span', undefined, 'notion-card-label');
+      label.append(el('span', t.icon, 'notion-card-ico'), el('span', t.title));
+      const count = docs.filter(d => d.category === t.id).length;
+      const countText = t.badge || (count > 0 ? `${count} bài` : '');
+      foot.append(label);
+      if (countText) foot.append(el('span', countText, 'notion-card-count'));
+
+      a.append(coverWrap, foot);
+      grid.append(a);
+    }
+  }
+
+  const fBox = $('#featuredBox');
+  if (fBox) {
+    fBox.replaceChildren();
+    const h = el('h3', undefined, 'featured-title');
+    h.append(el('span', '📒'), document.createTextNode('Bài viết nổi bật'));
+    fBox.append(h);
+
+    const recent = [...docs].sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
+    if (!recent.length) {
+      fBox.append(el('p', 'Chưa có bài viết nào — các tài liệu bạn thêm trong mục Quản lý sẽ tự động hiển thị tại đây.', 'meta'));
+      return;
+    }
+
+    const limit = featuredExpanded ? recent.length : 10;
+    const list = el('div', undefined, 'featured-list');
+    for (const d of recent.slice(0, limit)) {
+      const row = el('a', undefined, 'featured-row');
+      row.href = `#doc/${encodeURIComponent(d.id)}`;
+      const left = el('span', undefined, 'featured-row-main');
+      const ico = d.format === 'Video' ? '🎬' : (d.format === 'PDF' ? '📕' : (d.format === 'Markdown' || d.contentPath ? '📄' : '📘'));
+      left.append(el('span', ico), el('span', d.title, 'featured-row-title'));
+      row.append(left, el('span', catLabel(d.category), 'meta'));
+      list.append(row);
+    }
+    fBox.append(list);
+
+    if (recent.length > 10) {
+      const more = el('button', featuredExpanded ? '▾ Thu gọn' : `▸ Xem thêm (${recent.length - 10} bài)…`, 'featured-more');
+      more.type = 'button';
+      more.onclick = () => {
+        featuredExpanded = !featuredExpanded;
+        renderHomeGrid();
+      };
+      fBox.append(more);
+    }
+  }
+}
+
 function render() {
+  renderHomeGrid();
+
   const q = normalize($('#search').value).trim().split(/\s+/).filter(Boolean);
   const storageFilter = $('#storage').value;
   const filtered = docs
@@ -937,21 +1056,11 @@ function render() {
     .sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
 
   $('#count').textContent = `${filtered.length} tài liệu phù hợp`;
-  $('#stats').replaceChildren();
-  for (const [n, l] of [
-    [docs.length, 'Tổng tài liệu'],
-    [docs.filter(d => !d.demo).length, 'Tài liệu không minh họa'],
-    [new Set(docs.map(d => d.specialty).filter(Boolean)).size, 'Chuyên ngành']
-  ]) {
-    const s = el('div', undefined, 'stat');
-    s.append(el('strong', n), el('span', l));
-    $('#stats').append(s);
-  }
 
   const area = $('#items');
   area.replaceChildren();
   if (!filtered.length) {
-    area.append(el('div', 'Chưa có tài liệu phù hợp. Hãy đổi bộ lọc hoặc bổ sung tài liệu.', 'empty'));
+    area.append(el('div', 'Chưa có tài liệu trong mục này. Mở mục Quản lý để bổ sung tài liệu.', 'empty'));
   }
 
   for (const d of filtered) {
@@ -964,6 +1073,7 @@ function render() {
       chips.append(el('span', t, 'chip'));
     }
     chips.append(el('span', sInfo.chip, sInfo.cls));
+    if (d.contentPath || d.format === 'Markdown') chips.append(el('span', '📄 Toàn văn', 'chip chip-added'));
     if (d.demo) chips.append(el('span', 'MINH HỌA', 'chip demo'));
     const st = getDocStatus(d);
     const stInfo = statusChipInfo(st);
@@ -981,29 +1091,26 @@ function render() {
     const actions = el('div', undefined, 'actions');
     const temp = temporary.get(d.id);
     const resolvedUrl = safeURL((temp && temp.repoPath === d.url ? temp.url : '') || d.url);
+    const hasReadable = Boolean(resolvedUrl || d.contentPath || temporaryArticles.has(d.id));
     const gd = parseGoogleDrive(d.url);
 
-    if (resolvedUrl) {
-      const b = el('button', gd && !gd.isFolder ? 'Xem trước' : 'Xem tài liệu', 'primary');
+    if (hasReadable) {
+      const b = el('button', d.contentPath || d.format === 'Markdown' ? 'Đọc toàn văn' : 'Mở tài liệu', 'primary');
       b.type = 'button';
-      b.onclick = () => view(d, resolvedUrl);
+      b.onclick = () => {
+        location.hash = `#doc/${encodeURIComponent(d.id)}`;
+      };
       actions.append(b);
 
       if (gd && !gd.isFolder && gd.downloadUrl) {
-        const dl = el('a', '⬇ Tải xuống');
+        const dl = el('a', '⬇ Tải từ Drive');
         dl.href = gd.downloadUrl;
         dl.target = '_blank';
         dl.rel = 'noopener noreferrer';
         actions.append(dl);
-
-        const open = el('a', 'Mở Drive');
-        open.href = gd.viewUrl;
-        open.target = '_blank';
-        open.rel = 'noopener noreferrer';
-        actions.append(open);
-      } else {
+      } else if (resolvedUrl) {
         const isExternal = /^https?:\/\//i.test(d.url || '');
-        const a = el('a', isExternal ? 'Mở nguồn / tải tại nguồn' : '⬇ Tải tệp');
+        const a = el('a', isExternal ? 'Mở nguồn ↗' : '⬇ Tải tệp');
         a.href = resolvedUrl;
         if (!isExternal) {
           a.download = (temp && temp.repoPath === d.url ? temp.name : d.url.split('/').pop()) || '';
@@ -1048,15 +1155,52 @@ function render() {
 }
 
 function route() {
-  if (location.hash.slice(1) === 'calculators') {
+  const hash = location.hash.slice(1);
+  if (hash === 'calculators') {
     location.replace('calculators.html#/hyponatremia');
     return;
   }
-  page = cats.some(x => x[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'home';
+
+  const hero = document.querySelector('.hero');
+  const homeView = $('#homeView');
+  const catalog = document.querySelector('.catalog');
+  const reader = $('#readerView');
+
+  if (hash.startsWith('doc/')) {
+    const docId = decodeURIComponent(hash.slice(4));
+    const doc = docs.find(d => d.id === docId);
+    if (doc) {
+      if (hero) hero.hidden = true;
+      if (homeView) homeView.hidden = true;
+      if (catalog) catalog.hidden = true;
+      if (reader) reader.hidden = false;
+      $('#crumb').textContent = `${catLabel(doc.category)} / ${doc.title}`;
+      document.querySelectorAll('[data-page]').forEach(a => {
+        const match = a.dataset.page === doc.category;
+        a.classList.toggle('active', match);
+        if (match) a.setAttribute('aria-current', 'page');
+        else a.removeAttribute('aria-current');
+      });
+      $('#sidebar').classList.remove('open');
+      openReader(doc);
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      return;
+    }
+  }
+
+  page = cats.some(x => x[0] === hash) ? hash : 'home';
+  lastListPage = page;
+  const isHome = page === 'home';
+
+  if (homeView) homeView.hidden = !isHome;
+  if (hero) hero.hidden = isHome;
+  if (catalog) catalog.hidden = isHome;
+  if (reader) reader.hidden = true;
+
   const label = catLabel(page);
   $('#crumb').textContent = label;
-  $('#heading').textContent = page === 'home' ? 'Thư viện ung thư học' : label;
-  $('#listtitle').textContent = page === 'home' ? 'Tài liệu mới cập nhật' : 'Danh sách tài liệu';
+  $('#heading').textContent = isHome ? 'Thư viện ung thư học' : label;
+  $('#listtitle').textContent = 'Danh sách tài liệu';
   document.querySelectorAll('[data-page]').forEach(a => {
     a.classList.toggle('active', a.dataset.page === page);
     if (a.dataset.page === page) a.setAttribute('aria-current', 'page');
@@ -1066,7 +1210,7 @@ function route() {
   render();
 }
 
-// Safe Markdown subset: headings, paragraphs, lists, fenced code, emphasis, inline code, HTTPS links. Raw HTML is always text.
+// Safe Markdown renderer: headings, paragraphs, lists, pipe tables, blockquotes, hr, fenced code, inline formatting. Raw HTML is always text.
 function inline(parent, s) {
   const re = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^\s)]+\)|\*[^*]+\*)/g;
   let last = 0;
@@ -1089,11 +1233,18 @@ function inline(parent, s) {
   parent.append(document.createTextNode(s.slice(last)));
 }
 
+function splitTableRow(line) {
+  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map(c => c.replace(/\\\|/g, '|').trim());
+}
+
 function markdown(text) {
   const root = el('div', undefined, 'markdown');
+  const lines = text.split(/\r?\n/);
   let list = null;
   let code = null;
-  for (const line of text.split(/\r?\n/)) {
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     if (line.startsWith('```')) {
       if (code) {
         root.append(code);
@@ -1106,6 +1257,51 @@ function markdown(text) {
       code.textContent += line + '\n';
       continue;
     }
+
+    // Markdown pipe table
+    if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|[\s:-]+(?:\|[\s:-]+)*\|\s*$/.test(lines[i + 1])) {
+      list = null;
+      const tbl = el('table');
+      const thead = el('thead');
+      const hr = el('tr');
+      for (const cell of splitTableRow(line)) {
+        const th = el('th');
+        inline(th, cell);
+        hr.append(th);
+      }
+      thead.append(hr);
+      tbl.append(thead);
+      i += 1; // skip separator line
+      const tbody = el('tbody');
+      while (i + 1 < lines.length && /^\s*\|.*\|\s*$/.test(lines[i + 1])) {
+        i += 1;
+        const tr = el('tr');
+        for (const cell of splitTableRow(lines[i])) {
+          const td = el('td');
+          inline(td, cell);
+          tr.append(td);
+        }
+        tbody.append(tr);
+      }
+      tbl.append(tbody);
+      root.append(tbl);
+      continue;
+    }
+
+    if (/^\s*([-*_])\1{2,}\s*$/.test(line)) {
+      list = null;
+      root.append(el('hr'));
+      continue;
+    }
+
+    if (/^>\s?(.*)$/.test(line)) {
+      list = null;
+      const bq = el('blockquote');
+      inline(bq, line.replace(/^>\s?/, ''));
+      root.append(bq);
+      continue;
+    }
+
     let m = line.match(/^(#{1,6})\s+(.*)$/);
     if (m) {
       list = null;
@@ -1114,9 +1310,10 @@ function markdown(text) {
       root.append(h);
       continue;
     }
-    m = line.match(/^([-*]|\d+\.)\s+(.*)$/);
+
+    m = line.match(/^([-*+•]|\d+\.)\s+(.*)$/);
     if (m) {
-      const tag = /\d/.test(m[1]) ? 'ol' : 'ul';
+      const tag = /^\d+\./.test(m[1]) ? 'ol' : 'ul';
       if (!list || list.tagName.toLowerCase() !== tag) {
         list = el(tag);
         root.append(list);
@@ -1126,6 +1323,7 @@ function markdown(text) {
       list.append(li);
       continue;
     }
+
     list = null;
     if (line.trim()) {
       const p = el('p');
@@ -1137,100 +1335,173 @@ function markdown(text) {
   return root;
 }
 
-async function view(d, url) {
-  $('#vtitle').textContent = d.title;
+async function openReader(d) {
   const sInfo = storageInfo(detectStorage(d));
-  const vs = $('#vstorage');
-  vs.textContent = sInfo.chip;
-  vs.className = sInfo.cls;
-  vs.hidden = false;
+  const chips = $('#readerChips');
+  chips.replaceChildren();
+  for (const t of [d.format, catLabel(d.category), d.specialty].filter(Boolean)) {
+    chips.append(el('span', t, 'chip'));
+  }
+  chips.append(el('span', sInfo.chip, sInfo.cls));
+  if (d.contentPath || d.format === 'Markdown') {
+    chips.append(el('span', '📄 Toàn văn nguyên bản', 'chip chip-added'));
+  }
+  if (d.demo) chips.append(el('span', 'MINH HỌA', 'chip demo'));
 
-  const body = $('#vbody');
-  body.replaceChildren();
+  $('#readerTitle').textContent = d.title;
+  $('#readerMeta').textContent = [
+    d.author || 'Chưa cung cấp tác giả',
+    d.year || 'Chưa rõ năm',
+    `Cập nhật ${d.updated || '—'}`,
+    `Nguồn: ${d.source || 'Chưa cung cấp'}`
+  ].join(' · ');
 
+  const sumBox = $('#readerSummaryBox');
+  if (d.summary || (d.keywords && d.keywords.length)) {
+    sumBox.replaceChildren();
+    if (d.summary) {
+      const p = el('p');
+      p.style.margin = '0';
+      p.append(el('strong', 'Tóm tắt: '), document.createTextNode(d.summary));
+      sumBox.append(p);
+    }
+    if (d.keywords && d.keywords.length) {
+      const kw = el('div', `Từ khóa: ${d.keywords.join(' · ')}`, 'meta');
+      kw.style.marginTop = d.summary ? '6px' : '0';
+      sumBox.append(kw);
+    }
+    sumBox.hidden = false;
+  } else {
+    sumBox.hidden = true;
+  }
+
+  const actions = $('#readerActions');
+  actions.replaceChildren();
+  const temp = temporary.get(d.id);
+  const resolvedUrl = safeURL((temp && temp.repoPath === d.url ? temp.url : '') || d.url);
   const gd = parseGoogleDrive(d.url);
-  const bar = el('div', undefined, 'viewer-bar');
 
   if (gd && !gd.isFolder && gd.downloadUrl) {
-    const dl = el('a', '⬇ Tải xuống từ Google Drive', 'primary');
+    const dl = el('a', '⬇ Tải tệp gốc từ Drive', 'primary');
     dl.href = gd.downloadUrl;
     dl.target = '_blank';
     dl.rel = 'noopener noreferrer';
-    const open = el('a', 'Mở trên Google Drive ↗');
+    const open = el('a', '☁ Mở trên Drive ↗');
     open.href = gd.viewUrl;
     open.target = '_blank';
     open.rel = 'noopener noreferrer';
-    bar.append(dl, open);
-  } else {
+    actions.append(dl, open);
+  } else if (resolvedUrl) {
     const isExternal = /^https?:\/\//i.test(d.url || '');
-    const open = el('a', isExternal ? 'Mở nguồn trong tab mới ↗' : 'Mở tệp trong tab mới ↗');
-    open.href = url;
-    open.target = '_blank';
-    open.rel = 'noopener noreferrer';
-    bar.append(open);
     if (!isExternal) {
-      const temp = temporary.get(d.id);
       const dl = el('a', '⬇ Tải tệp', 'primary');
-      dl.href = url;
+      dl.href = resolvedUrl;
       dl.download = (temp && temp.repoPath === d.url ? temp.name : d.url.split('/').pop()) || '';
-      bar.append(dl);
+      actions.append(dl);
+    } else {
+      const open = el('a', 'Mở nguồn ↗', 'primary');
+      open.href = resolvedUrl;
+      open.target = '_blank';
+      open.rel = 'noopener noreferrer';
+      actions.append(open);
     }
   }
-  body.append(bar);
-  $('#viewer').showModal();
 
-  const isLocalUnsynced = d.url && !/^https?:\/\//i.test(d.url) &&
-    !temporary.has(d.id) &&
-    !originalDocs.some(orig => orig.url === d.url);
+  const printBtn = el('button', '🖨 In');
+  printBtn.type = 'button';
+  printBtn.onclick = () => window.print();
+  actions.append(printBtn);
 
-  if (isLocalUnsynced) {
-    body.append(el('p', `Tệp "${d.url}" thuộc bản nháp trước khi tải lại trang và chưa có trên GitHub. Hãy dùng chức năng "Thay thế tệp" hoặc đẩy tệp lên GitHub.`, 'meta'));
-    return;
+  if (adminMode) {
+    const editBtn = el('button', '✎ Chỉnh sửa');
+    editBtn.type = 'button';
+    editBtn.onclick = () => openAdminAndEdit(d.id);
+    actions.append(editBtn);
   }
 
-  if (gd) {
-    if (gd.isFolder) {
-      body.append(el('p', 'Đây là liên kết thư mục Google Drive. Vui lòng mở trực tiếp trong tab mới để xem danh sách tệp.', 'meta'));
-      return;
+  const body = $('#readerBody');
+  body.replaceChildren();
+
+  // Priority 1: Full verbatim article content (contentPath or Markdown document)
+  const tempArt = temporaryArticles.get(d.id);
+  const mdSourcePath = d.contentPath || (d.format === 'Markdown' ? d.url : '');
+  if (tempArt?.markdown) {
+    body.append(markdown(tempArt.markdown));
+  } else if (mdSourcePath) {
+    const mdUrl = safeURL((temp && temp.repoPath === mdSourcePath ? temp.url : '') || mdSourcePath);
+    if (mdUrl) {
+      body.append(el('p', 'Đang tải toàn văn tài liệu…', 'meta'));
+      try {
+        const r = await fetch(mdUrl, { cache: 'no-store' });
+        if (!r.ok) throw Error(r.status);
+        const text = await r.text();
+        body.replaceChildren(markdown(text));
+      } catch {
+        body.replaceChildren(el('p', `Không tải được nội dung toàn văn (${mdSourcePath}). Kiểm tra tệp đã có trong thư mục articles/ chưa.`, 'meta'));
+      }
     }
-    if (gd.previewUrl) {
+  }
+
+  // Optional embedded Drive preview below verbatim text (or primary inline view if no verbatim text yet)
+  if (gd && !gd.isFolder && gd.previewUrl) {
+    if (mdSourcePath || tempArt?.markdown) {
+      const details = el('details', undefined, 'reader-embed-wrap');
+      const sum = el('summary', 'Xem thêm bản gốc nhúng trực tiếp từ Google Drive');
       const frame = el('iframe');
       frame.title = d.title;
       frame.src = gd.previewUrl;
       frame.allow = 'autoplay; fullscreen';
       frame.allowFullscreen = true;
-      body.append(frame, el('p', 'Xem trước trực tiếp từ Google Drive (hỗ trợ PDF, Word, PowerPoint, Excel, Video). Nếu không hiển thị, kiểm tra quyền chia sẻ "Bất kỳ ai có đường liên kết" hoặc dùng nút mở/tải ở trên.', 'meta'));
-      return;
+      frame.style.marginTop = '12px';
+      details.append(sum, frame);
+      body.append(details);
+    } else {
+      const frame = el('iframe');
+      frame.title = d.title;
+      frame.src = gd.previewUrl;
+      frame.allow = 'autoplay; fullscreen';
+      frame.allowFullscreen = true;
+      body.append(frame, el('p', 'Đang hiển thị bản xem trước trực tiếp từ Google Drive ngay trên trang (không mở popup). Bạn có thể tạo trang toàn văn bằng cách bổ sung tệp nguyên văn ở mục Chỉnh sửa.', 'meta'));
     }
+    return;
   }
 
-  if (d.format === 'PDF') {
+  if (mdSourcePath || tempArt?.markdown) return;
+
+  // Non-markdown, non-Drive inline views (still inside page, no popup!)
+  const isLocalUnsynced = d.url && !/^https?:\/\//i.test(d.url) &&
+    !temporary.has(d.id) &&
+    !originalDocs.some(orig => orig.url === d.url);
+
+  if (isLocalUnsynced) {
+    body.append(el('p', `Tệp "${d.url}" thuộc bản nháp trước khi tải lại trang và chưa có trên máy chủ.`, 'meta'));
+    return;
+  }
+
+  if (gd && gd.isFolder) {
+    body.append(el('p', 'Đây là liên kết thư mục Google Drive. Hãy dùng nút ở thanh trên để mở thư mục.', 'meta'));
+    return;
+  }
+
+  if (d.format === 'PDF' && resolvedUrl) {
     const frame = el('iframe');
     frame.title = d.title;
-    frame.src = url;
-    body.append(frame, el('p', 'Nếu trình duyệt không nhúng được PDF, hãy dùng nút mở hoặc tải tệp ở trên.', 'meta'));
-  } else if (d.format === 'Video') {
+    frame.src = resolvedUrl;
+    body.append(frame);
+  } else if (d.format === 'Video' && resolvedUrl) {
     const vid = el('video', undefined, 'viewer-video');
     vid.controls = true;
     vid.preload = 'metadata';
-    vid.src = url;
+    vid.src = resolvedUrl;
     body.append(vid);
-  } else if (d.format === 'Markdown') {
-    try {
-      const r = await fetch(url);
-      if (!r.ok) throw Error(r.status);
-      body.append(markdown(await r.text()));
-    } catch {
-      body.append(el('p', 'Không đọc được Markdown. Kiểm tra đường dẫn hoặc quyền truy cập nguồn.'));
-    }
-  } else if (/\.html?$/i.test(d.url || '') && !/^https?:\/\//i.test(d.url || '')) {
+  } else if (/\.html?$/i.test(d.url || '') && !/^https?:\/\//i.test(d.url || '') && resolvedUrl) {
     const frame = el('iframe');
     frame.title = d.title;
     frame.sandbox = 'allow-scripts';
-    frame.src = url;
+    frame.src = resolvedUrl;
     body.append(frame);
   } else {
-    body.append(el('p', 'Định dạng này được tải xuống hoặc mở bằng ứng dụng tương thích.'));
+    body.append(el('p', 'Tài liệu này chưa có trang toàn văn; hãy dùng nút tải tệp ở phía trên hoặc tải tệp .docx/.md vào mục Chỉnh sửa để hiển thị đầy đủ nội dung trực tiếp trên trang.', 'meta'));
   }
 }
 
@@ -1315,10 +1586,13 @@ function renderAdminList() {
     const actions = el('div', undefined, 'admin-row-actions');
     const temp = temporary.get(d.id);
     const resolvedUrl = safeURL((temp && temp.repoPath === d.url ? temp.url : '') || d.url);
-    if (resolvedUrl) {
-      const viewBtn = el('button', 'Xem');
+    if (resolvedUrl || d.contentPath || temporaryArticles.has(d.id)) {
+      const viewBtn = el('button', 'Đọc');
       viewBtn.type = 'button';
-      viewBtn.onclick = () => view(d, resolvedUrl);
+      viewBtn.onclick = () => {
+        if ($('#editor').open) $('#editor').close();
+        location.hash = `#doc/${encodeURIComponent(d.id)}`;
+      };
       actions.append(viewBtn);
     }
 
@@ -1392,7 +1666,7 @@ function openAddForm() {
   form.elements.updated.value = todayStr();
   form.elements.category.value = page !== 'home' ? page : 'lectures';
   form.elements.clearAttachment.checked = false;
-  form.elements.storageMode.value = 'github';
+  form.elements.storageMode.value = 'gdrive';
   toggleFormStorageUI();
   updateStorageRecommendation();
   updateUploadTargetUI();
@@ -1733,6 +2007,7 @@ async function discardAllChanges() {
 function exportDocumentsJson() {
   const payload = {
     repository: repository || defaultRepoUrl(),
+    driveFolder: driveFolder || DEFAULT_DRIVE_FOLDER,
     documents: docs.map(canonicalDoc)
   };
   saveBlob(
@@ -1766,7 +2041,21 @@ $('#reset').onclick = () => {
 
 window.addEventListener('hashchange', route);
 
-$('#menu').onclick = () => $('#sidebar').classList.toggle('open');
+$('#menu').onclick = () => {
+  if (window.innerWidth <= 760) {
+    $('#sidebar').classList.toggle('open');
+  } else {
+    const hidden = document.body.classList.toggle('sidebar-hidden');
+    try {
+      localStorage.setItem('oncology-sidebar-hidden', hidden ? '1' : '0');
+    } catch {}
+  }
+};
+try {
+  if (localStorage.getItem('oncology-sidebar-hidden') === '1') {
+    document.body.classList.add('sidebar-hidden');
+  }
+} catch {}
 document.querySelector('main').addEventListener('click', e => {
   if (!e.target.closest('#menu')) $('#sidebar').classList.remove('open');
 });
@@ -1789,12 +2078,22 @@ for (const b of document.querySelectorAll('.close')) {
   b.onclick = () => b.closest('dialog').close();
 }
 
-$('#viewer').addEventListener('close', () => {
-  $('#vbody').replaceChildren();
-  $('#vstorage').hidden = true;
-});
+$('#readerBackBtn').onclick = () => {
+  location.hash = '#' + (lastListPage || 'home');
+};
 
 // Sidebar & Banner Admin Actions
+const manageToggle = $('#manageToggle');
+const manageDrawer = $('#manageDrawer');
+if (manageToggle && manageDrawer) {
+  manageToggle.onclick = () => {
+    const opening = manageDrawer.hidden;
+    manageDrawer.hidden = !opening;
+    manageToggle.setAttribute('aria-expanded', String(opening));
+    manageToggle.textContent = opening ? 'Ẩn quản lý ▴' : 'Quản lý ▾';
+  };
+}
+
 $('#admin').onclick = () => openAdminPanel('list');
 $('#adminMode').onclick = () => {
   if (!ready) {
@@ -1958,16 +2257,59 @@ async function handleEditFormSubmit(publishNow = false) {
 
   const id = isEdit ? existing.id : genId();
   const category = VALID_CATEGORIES.includes(v('category')) ? v('category') : 'other';
-  const storageMode = v('storageMode') || 'github';
+  const storageMode = v('storageMode') || 'gdrive';
   let format = v('format');
   let url = '';
+  let contentPath = isEdit ? String(existing.contentPath || '') : '';
   let uploadedFilePath = '';
   let selectedFileObj = null;
   let selectedFileMeta = null;
 
+  // Verbatim full-content article extraction (.docx, .md, .txt or pasted full text)
+  const articleFile = form.elements.articleFile?.files?.[0] || null;
+  const pastedFullContent = String(f.get('fullContent') || '').trim();
+  let pendingArticleMarkdown = '';
+  let pendingArticlePath = '';
+  let pendingArticleFile = null;
+
+  if (articleFile) {
+    if (articleFile.size === 0) {
+      showStatus('Tệp tạo trang đọc toàn văn bị rỗng (0 byte).', true);
+      return;
+    }
+    const baseStem = sanitizeFileName(articleFile.name.replace(/\.[^.]+$/, '') || title);
+    const shortId = String(id).slice(0, 12);
+    pendingArticlePath = `articles/${shortId}-${baseStem}.md`;
+    const ext = (articleFile.name.split('.').pop() || '').toLowerCase();
+    if (ext === 'docx') {
+      if (!localServerAvailable) {
+        showStatus('Để trích xuất tự động tệp .docx thành trang đọc nguyên văn, hãy chạy bằng "python3 server.py" trên máy hoặc dán toàn văn vào ô "Nội dung toàn văn" bên dưới.', true);
+        return;
+      }
+      pendingArticleFile = articleFile;
+    } else if (ext === 'md' || ext === 'txt') {
+      pendingArticleMarkdown = await articleFile.text();
+      if (!pendingArticleMarkdown.endsWith('\n')) pendingArticleMarkdown += '\n';
+    } else {
+      showStatus('Mục tạo trang đọc toàn văn hỗ trợ .docx, .md hoặc .txt.', true);
+      return;
+    }
+    contentPath = pendingArticlePath;
+  } else if (pastedFullContent) {
+    const baseStem = sanitizeFileName(title).slice(0, 48) || 'bai-viet';
+    const shortId = String(id).slice(0, 12);
+    pendingArticlePath = contentPath && contentPath.startsWith('articles/') && contentPath.endsWith('.md')
+      ? contentPath
+      : `articles/${shortId}-${baseStem}.md`;
+    pendingArticleMarkdown = pastedFullContent.endsWith('\n') ? pastedFullContent : pastedFullContent + '\n';
+    contentPath = pendingArticlePath;
+  }
+
   if (isEdit && clearAttachment) {
     url = '';
+    contentPath = '';
     revokeTemp(id);
+    temporaryArticles.delete(id);
   } else if (storageMode === 'gdrive') {
     const gUrl = v('gdriveUrl');
     if (gUrl) {
@@ -1979,6 +2321,8 @@ async function handleEditFormSubmit(publishNow = false) {
       url = gUrl;
     } else if (isEdit && detectStorage(existing) === 'gdrive') {
       url = existing.url;
+    } else if (contentPath) {
+      url = contentPath;
     } else {
       url = '';
     }
@@ -1992,11 +2336,11 @@ async function handleEditFormSubmit(publishNow = false) {
     if (file) {
       const meta = buildFileMeta(file, id, category);
       if (!meta) {
-        showStatus('Định dạng tệp không được hỗ trợ. Hỗ trợ: PDF, Word, PowerPoint, Excel, Video, Markdown, HTML, JSON.', true);
+        showStatus('Định dạng tệp không được hỗ trợ.', true);
         return;
       }
       if (!localServerAvailable && file.size > MAX_GITHUB_FILE_BYTES) {
-        showStatus('Tệp vượt quá 20 MB — giới hạn tải trực tiếp qua GitHub API. Hãy tải lên Google Drive rồi dán liên kết chia sẻ.', true);
+        showStatus('Tệp vượt quá 20 MB. Hãy đưa tệp vào Kho Google Drive rồi dán liên kết chia sẻ.', true);
         return;
       }
       format = meta.format;
@@ -2013,6 +2357,8 @@ async function handleEditFormSubmit(publishNow = false) {
           return;
         }
         url = check.value;
+      } else if (contentPath) {
+        url = contentPath;
       } else {
         url = '';
       }
@@ -2031,6 +2377,8 @@ async function handleEditFormSubmit(publishNow = false) {
         return;
       }
       url = check.value;
+    } else if (contentPath) {
+      url = contentPath;
     } else {
       url = '';
     }
@@ -2050,6 +2398,7 @@ async function handleEditFormSubmit(publishNow = false) {
     summary: v('summary'),
     source: v('source'),
     url,
+    contentPath,
     demo: f.has('demo')
   });
 
@@ -2059,8 +2408,17 @@ async function handleEditFormSubmit(publishNow = false) {
   pubBtn.disabled = true;
 
   try {
-    // Path A: Local upload server (server.py) — writes file & data/documents.json directly to project folder
+    // Path A: Local upload server (server.py)
     if (localServerAvailable) {
+      if (pendingArticleFile && pendingArticlePath) {
+        showStatus(`Đang trích xuất nguyên văn "${pendingArticleFile.name}" → ${pendingArticlePath}…`);
+        await localExtractArticle(pendingArticlePath, pendingArticleFile);
+        temporaryArticles.delete(id);
+      } else if (pendingArticleMarkdown && pendingArticlePath) {
+        const mdFile = new File([pendingArticleMarkdown], pendingArticlePath.split('/').pop(), { type: 'text/markdown' });
+        await localUploadFile(pendingArticlePath, mdFile);
+        temporaryArticles.delete(id);
+      }
       if (selectedFileObj && selectedFileMeta) {
         showStatus(`Đang lưu tệp "${selectedFileObj.name}" vào ${selectedFileMeta.repoPath}…`);
         await localUploadFile(selectedFileMeta.repoPath, selectedFileObj);
@@ -2080,13 +2438,27 @@ async function handleEditFormSubmit(publishNow = false) {
       render();
       switchTab('list');
       showStatus(
-        `✓ Đã ${isEdit ? 'lưu chỉnh sửa' : 'thêm tài liệu'} "${updatedDoc.title}" trực tiếp vào Oncology-library` +
-        (uploadedFilePath ? ` (tệp đã lưu tại ${uploadedFilePath})` : '') + '.'
+        `✓ Đã ${isEdit ? 'lưu chỉnh sửa' : 'thêm tài liệu'} "${updatedDoc.title}"` +
+        (pendingArticlePath ? ` · Đã tạo trang đọc nguyên văn tại ${pendingArticlePath}` : '') +
+        (uploadedFilePath ? ` · Đã lưu ${uploadedFilePath}` : '') + '.'
       );
       return;
     }
 
-    // Path B: Browser memory / GitHub API
+    // Path B: Static GitHub Pages / GitHub API
+    if (pendingArticleMarkdown && pendingArticlePath) {
+      const mdName = pendingArticlePath.split('/').pop();
+      const mdFile = new File([pendingArticleMarkdown], mdName, { type: 'text/markdown' });
+      temporaryArticles.set(id, {
+        repoPath: pendingArticlePath,
+        name: mdName,
+        file: mdFile,
+        markdown: pendingArticleMarkdown
+      });
+      if (!publishNow && !ghAuth?.canPush) {
+        saveBlob(mdFile, mdName);
+      }
+    }
     if (selectedFileObj && selectedFileMeta) {
       revokeTemp(id);
       temporary.set(id, {
@@ -2113,6 +2485,10 @@ async function handleEditFormSubmit(publishNow = false) {
 
     if (publishNow && ghAuth?.canPush) {
       showStatus(`Đang tải "${updatedDoc.title}" trực tiếp lên GitHub…`);
+      if (pendingArticleMarkdown && pendingArticlePath) {
+        await ghPutFile(ghAuth.owner, ghAuth.repo, pendingArticlePath, ghAuth.branch, ghAuth.token, utf8ToBase64(pendingArticleMarkdown), `Add verbatim article ${pendingArticlePath}`);
+        temporaryArticles.delete(id);
+      }
       if (selectedFileObj && selectedFileMeta) {
         const b64 = await fileToBase64(selectedFileObj);
         await ghPutFile(ghAuth.owner, ghAuth.repo, selectedFileMeta.repoPath, ghAuth.branch, ghAuth.token, b64, `Upload ${selectedFileMeta.repoPath}`);
@@ -2120,6 +2496,7 @@ async function handleEditFormSubmit(publishNow = false) {
       }
       const payload = JSON.stringify({
         repository: repository || `https://github.com/${ghAuth.owner}/${ghAuth.repo}`,
+        driveFolder: driveFolder || DEFAULT_DRIVE_FOLDER,
         documents: docs.map(canonicalDoc)
       }, null, 2) + '\n';
       await ghPutFile(
@@ -2146,12 +2523,7 @@ async function handleEditFormSubmit(publishNow = false) {
     render();
     switchTab('list');
     const sLabel = storageInfo(detectStorage(updatedDoc)).label;
-    const uploadNote = uploadedFilePath
-      ? (ghAuth?.canPush
-        ? ` Tệp sẵn sàng đẩy lên GitHub tại ${uploadedFilePath} (tab GitHub & Đồng bộ).`
-        : ` Lưu ý: đây mới là bản nháp trình duyệt; hãy kết nối GitHub ở tab "GitHub & Đồng bộ" để đẩy trực tiếp, hoặc đưa tệp vừa tải về vào ${uploadedFilePath} và xuất documents.json.`)
-      : '';
-    showStatus(`Đã ${isEdit ? 'lưu chỉnh sửa cho' : 'thêm'} "${updatedDoc.title}" (${sLabel}).${uploadNote}`);
+    showStatus(`Đã ${isEdit ? 'lưu chỉnh sửa cho' : 'thêm'} "${updatedDoc.title}" (${sLabel}).${pendingArticlePath ? ` Đã tạo bản nháp toàn văn ${pendingArticlePath}.` : ''}`);
   } catch (err) {
     showStatus(`Không thể lưu tài liệu: ${err.message}`, true);
   } finally {
@@ -2375,8 +2747,10 @@ $('#importFile').addEventListener('change', async e => {
     baseSignature = JSON.stringify(originalDocs);
     docs = clone(originalDocs);
     repository = data.repository || '';
+    driveFolder = data.driveFolder || DEFAULT_DRIVE_FOLDER;
     ready = true;
     localServerAvailable = await detectLocalServer();
+    syncDriveFolderLinks();
 
     try {
       const savedRaw = localStorage.getItem(DRAFT_KEY);

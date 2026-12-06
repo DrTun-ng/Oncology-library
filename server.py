@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""Local development server for Oncology-Library with safe localhost-only file upload."""
+"""Local development server for Oncology-Library with safe localhost-only upload & verbatim article extraction."""
 
 import base64
+import io
 import json
 import re
 import sys
+import xml.etree.ElementTree as ET
+import zipfile
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-ALLOWED_DIRS = ('articles', 'documents', 'calculators')
 SAFE_PATH_RE = re.compile(r'^(articles|documents|calculators)/[A-Za-z0-9._-]+$')
 VALID_CATEGORIES = {'lectures', 'trials', 'guidelines', 'protocols', 'calculators', 'other'}
 VALID_FORMATS = {'PDF', 'Word', 'PowerPoint', 'Excel', 'Video', 'Markdown', 'Link'}
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
+W_NS = {'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
 
 
 def is_safe_repo_path(rel_path: str) -> bool:
@@ -22,12 +25,70 @@ def is_safe_repo_path(rel_path: str) -> bool:
     return bool(SAFE_PATH_RE.match(rel_path))
 
 
+def extract_docx_verbatim_markdown(raw_bytes: bytes) -> str:
+    """Extract full verbatim text and tables from a .docx file without altering content."""
+    with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+        if 'word/document.xml' not in zf.namelist():
+            raise ValueError('Tệp .docx không chứa word/document.xml hợp lệ.')
+        root = ET.fromstring(zf.read('word/document.xml'))
+
+    body = root.find('w:body', W_NS)
+    if body is None:
+        return ''
+
+    blocks = []
+    for child in body:
+        tag = child.tag.split('}')[-1]
+        if tag == 'p':
+            txt = ''.join(t.text or '' for t in child.findall('.//w:t', W_NS)).strip()
+            if not txt:
+                continue
+            pstyle = child.find('./w:pPr/w:pStyle', W_NS)
+            style_val = (pstyle.attrib.get(f'{{{W_NS["w"]}}}val', '') if pstyle is not None else '').lower()
+            if 'heading1' in style_val or style_val == 'title':
+                blocks.append(f'# {txt}')
+            elif 'heading2' in style_val:
+                blocks.append(f'## {txt}')
+            elif 'heading3' in style_val:
+                blocks.append(f'### {txt}')
+            elif 'heading4' in style_val:
+                blocks.append(f'#### {txt}')
+            else:
+                blocks.append(txt)
+        elif tag == 'tbl':
+            rows = []
+            for tr in child.findall('.//w:tr', W_NS):
+                cells = []
+                for tc in tr.findall('./w:tc', W_NS):
+                    parts = []
+                    for p in tc.findall('.//w:p', W_NS):
+                        pt = ''.join(t.text or '' for t in p.findall('.//w:t', W_NS)).strip()
+                        if pt:
+                            parts.append(pt)
+                    cell_text = ' '.join(parts).replace('|', '\\|')
+                    cells.append(cell_text)
+                if any(c.strip() for c in cells):
+                    rows.append(cells)
+            if rows:
+                col_count = max(len(r) for r in rows)
+                norm_rows = [r + [''] * (col_count - len(r)) for r in rows]
+                md_tbl = [
+                    '| ' + ' | '.join(norm_rows[0]) + ' |',
+                    '| ' + ' | '.join(['---'] * col_count) + ' |',
+                ]
+                for r in norm_rows[1:]:
+                    md_tbl.append('| ' + ' | '.join(r) + ' |')
+                blocks.append('\n'.join(md_tbl))
+
+    return '\n\n'.join(blocks).strip() + '\n'
+
+
 class OncologyHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
     def end_headers(self):
-        if self.path.startswith('/data/documents.json') or self.path.startswith('/api/'):
+        if self.path.startswith('/data/documents.json') or self.path.startswith('/api/') or self.path.startswith('/articles/'):
             self.send_header('Cache-Control', 'no-store')
         super().end_headers()
 
@@ -48,11 +109,55 @@ class OncologyHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == '/api/local-status':
-            self._send_json(200, {'ok': True, 'mode': 'local', 'root': ROOT.name})
+            self._send_json(200, {'ok': True, 'mode': 'local', 'root': ROOT.name, 'docxExtract': True})
             return
         super().do_GET()
 
     def do_POST(self):
+        if self.path == '/api/local-extract-article':
+            try:
+                body = self._read_json_body()
+                rel_path = str(body.get('articlePath', '')).strip()
+                filename = str(body.get('filename', '')).strip()
+                content_b64 = str(body.get('contentBase64', ''))
+                if not rel_path.startswith('articles/') or not is_safe_repo_path(rel_path) or not rel_path.endswith('.md'):
+                    self._send_json(400, {'ok': False, 'error': f'Đường dẫn bài viết không hợp lệ: {rel_path}'})
+                    return
+                raw = base64.b64decode(content_b64, validate=True)
+                if len(raw) == 0:
+                    self._send_json(400, {'ok': False, 'error': 'Tệp rỗng (0 byte).'})
+                    return
+                if len(raw) > MAX_UPLOAD_BYTES:
+                    self._send_json(413, {'ok': False, 'error': 'Tệp vượt quá giới hạn 50 MB.'})
+                    return
+
+                ext = filename.rsplit('.', 1)[-1].lower() if '.' in filename else ''
+                if ext == 'docx':
+                    md_text = extract_docx_verbatim_markdown(raw)
+                elif ext in ('md', 'txt'):
+                    md_text = raw.decode('utf-8', errors='replace')
+                    if not md_text.endswith('\n'):
+                        md_text += '\n'
+                else:
+                    self._send_json(400, {'ok': False, 'error': f'Chỉ hỗ trợ trích xuất nguyên văn từ .docx, .md hoặc .txt (nhận .{ext}).'})
+                    return
+
+                target = (ROOT / rel_path).resolve()
+                if ROOT not in target.parents:
+                    self._send_json(400, {'ok': False, 'error': 'Đường dẫn ngoài thư mục dự án.'})
+                    return
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(md_text, encoding='utf-8')
+                self._send_json(200, {
+                    'ok': True,
+                    'articlePath': rel_path,
+                    'chars': len(md_text),
+                    'markdown': md_text
+                })
+            except Exception as exc:
+                self._send_json(400, {'ok': False, 'error': str(exc)})
+            return
+
         if self.path == '/api/local-upload':
             try:
                 body = self._read_json_body()
@@ -84,6 +189,7 @@ class OncologyHandler(SimpleHTTPRequestHandler):
                 body = self._read_json_body()
                 docs = body.get('documents')
                 repo = str(body.get('repository', '') or '')
+                drive_folder = str(body.get('driveFolder', '') or '')
                 if not isinstance(docs, list):
                     self._send_json(400, {'ok': False, 'error': 'Trường documents phải là mảng.'})
                     return
@@ -99,7 +205,11 @@ class OncologyHandler(SimpleHTTPRequestHandler):
                         raise ValueError(f'Danh mục không hợp lệ: {d.get("category")}')
                     if d.get('format') not in VALID_FORMATS:
                         raise ValueError(f'Định dạng không hợp lệ: {d.get("format")}')
-                out = json.dumps({'repository': repo, 'documents': docs}, ensure_ascii=False, indent=2) + '\n'
+                payload = {'repository': repo}
+                if drive_folder:
+                    payload['driveFolder'] = drive_folder
+                payload['documents'] = docs
+                out = json.dumps(payload, ensure_ascii=False, indent=2) + '\n'
                 (ROOT / 'data' / 'documents.json').write_text(out, encoding='utf-8')
                 self._send_json(200, {'ok': True, 'count': len(docs)})
             except Exception as exc:
@@ -130,7 +240,7 @@ class OncologyHandler(SimpleHTTPRequestHandler):
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
     server = ThreadingHTTPServer(('127.0.0.1', port), OncologyHandler)
-    print(f'Serving Oncology-Library on http://127.0.0.1:{port}/ (local upload enabled)', flush=True)
+    print(f'Serving Oncology-Library on http://127.0.0.1:{port}/ (local upload + verbatim docx enabled)', flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
